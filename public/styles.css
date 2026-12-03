@@ -191,8 +191,43 @@ button.primary:hover, #genReport:hover, .auth-form button[type="submit"]:hover, 
 .auth-form { display: flex; flex-direction: column; gap: 0.9rem; }
 .auth-form label { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.85rem; color: var(--text-dim); }
 .auth-form input { width: 100%; }
-.form-note { min-height: 1.2em; color: var(--coral); font-size: 0.85rem; margin: 0; }
-.auth-hint { color: var(--text-faint); font-size: 0.82rem; margin: 1rem 0 0; max-width: none; }
+.form-note { min-height: 1.2em; color: var(--coral); font-size: 0.85rem; margin: 0.55rem 0 0; }
+.auth-hint { color: var(--text-faint); font-size: 0.82rem; margin: 0.75rem 0 0; max-width: none; }
+
+.auth-title { color: var(--text); font-size: 1.25rem; margin: 0 0 0.35rem; }
+.auth-sub { color: var(--text-dim); font-size: 0.88rem; margin: 0 0 1.15rem; }
+.google-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  background: #ffffff;
+  color: #15192b;
+  border: none;
+  border-radius: 6px;
+  padding: 0.68rem 1rem;
+  min-height: 44px;
+  font-weight: 600;
+  font-size: 0.95rem;
+  transition: filter 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.google-btn:hover { filter: brightness(0.95); }
+.google-btn:disabled { opacity: 0.6; cursor: wait; }
+
+.handle-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.handle-bar input {
+  width: 175px;
+  min-height: 36px;
+  padding: 0.35rem 0.65rem;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+}
 
 /* ---------- play tab / game grid ---------- */
 

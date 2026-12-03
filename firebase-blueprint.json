@@ -1,0 +1,124 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public arcade handle for an authenticated player (no PII stored).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-zA-Z0-9_]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "createdAt", "updatedAt"]
+    },
+    "ScoreHistoryEntry": {
+      "title": "ScoreHistoryEntry",
+      "description": "Individual score submission recorded under the owning player.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-zA-Z0-9_]+$" },
+        "game": {
+          "type": "string",
+          "enum": [
+            "reaction_time",
+            "click_speed",
+            "quick_math",
+            "aim_trainer",
+            "memory_sequence",
+            "typing_sprint",
+            "stroop_rush",
+            "number_rush",
+            "dodge_arena"
+          ]
+        },
+        "raw": { "type": "number" },
+        "points": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "username", "game", "raw", "points", "createdAt"]
+    },
+    "BoardMeta": {
+      "title": "BoardMeta",
+      "description": "Parent metadata document for a scoped leaderboard bucket.",
+      "type": "object",
+      "properties": {
+        "boardId": { "type": "string", "minLength": 3, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "global",
+            "reaction_time",
+            "click_speed",
+            "quick_math",
+            "aim_trainer",
+            "memory_sequence",
+            "typing_sprint",
+            "stroop_rush",
+            "number_rush",
+            "dodge_arena"
+          ]
+        },
+        "period": { "type": "string", "enum": ["daily", "weekly", "monthly", "alltime"] },
+        "bucket": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["boardId", "scope", "period", "bucket", "createdAt", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Best-in-period ranking entry for one player on a specific board.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-zA-Z0-9_]+$" },
+        "points": { "type": "number" },
+        "raw": { "type": "number" },
+        "rawFormatted": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "username", "points", "createdAt", "updatedAt"]
+    },
+    "ReportRecord": {
+      "title": "ReportRecord",
+      "description": "Immutable top-10 global leaderboard report snapshot.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trigger": { "type": "string", "enum": ["scheduled", "manual"] },
+        "scope": { "type": "string", "enum": ["global"] },
+        "period": { "type": "string", "enum": ["daily", "weekly", "monthly", "alltime"] },
+        "bucket": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "generatedAt": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "entries": { "type": "array" }
+      },
+      "required": ["id", "trigger", "scope", "period", "bucket", "generatedAt", "createdAt", "entries"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Player profile document keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/history/{scoreId}": {
+      "schema": { "$ref": "#/entities/ScoreHistoryEntry" },
+      "description": "Private chronological score submissions belonging to the player."
+    },
+    "/boards/{boardId}": {
+      "schema": { "$ref": "#/entities/BoardMeta" },
+      "description": "Metadata document for each (scope, period, bucket) leaderboard."
+    },
+    "/boards/{boardId}/entries/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public per-player best-in-period entry for real-time leaderboard queries."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ReportRecord" },
+      "description": "Top-players snapshot reports generated for daily/periodic archiving."
+    }
+  }
+}

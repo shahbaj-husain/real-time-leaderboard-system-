@@ -1,0 +1,232 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connection check path (read-only)
+    match /test/connection {
+      allow get: if true;
+      allow write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsername(name) {
+      return name is string && name.size() >= 3 && name.size() <= 24 && name.matches('^[a-zA-Z0-9_]+$');
+    }
+
+    function isValidGameId(game) {
+      return game in [
+        'reaction_time',
+        'click_speed',
+        'quick_math',
+        'aim_trainer',
+        'memory_sequence',
+        'typing_sprint',
+        'stroop_rush',
+        'number_rush',
+        'dodge_arena'
+      ];
+    }
+
+    function isValidScope(scope) {
+      return scope == 'global' || isValidGameId(scope);
+    }
+
+    function isValidPeriod(period) {
+      return period in ['daily', 'weekly', 'monthly', 'alltime'];
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'username', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'username', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && isValidUsername(data.username)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScoreHistory(data, userId) {
+      return data.keys().hasAll(['userId', 'username', 'game', 'raw', 'points', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'username', 'game', 'raw', 'points', 'createdAt'])
+        && data.userId is string
+        && data.userId == userId
+        && isValidUsername(data.username)
+        && isValidGameId(data.game)
+        && data.raw is number
+        && data.raw >= 0
+        && data.raw <= 180000
+        && data.points is number
+        && data.points >= 0
+        && data.points <= 5000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBoardMeta(data, boardId) {
+      return data.keys().hasAll(['boardId', 'scope', 'period', 'bucket', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['boardId', 'scope', 'period', 'bucket', 'createdAt', 'updatedAt'])
+        && data.boardId is string
+        && data.boardId == boardId
+        && isValidScope(data.scope)
+        && isValidPeriod(data.period)
+        && data.bucket is string
+        && data.bucket.size() >= 4
+        && data.bucket.size() <= 20
+        && data.bucket.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.keys().hasAll(['userId', 'username', 'points', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'username', 'points', 'raw', 'rawFormatted', 'createdAt', 'updatedAt'])
+        && data.userId is string
+        && data.userId == userId
+        && isValidUsername(data.username)
+        && data.points is number
+        && data.points >= 0
+        && data.points <= 25000
+        && (!('raw' in data) || (data.raw is number && data.raw >= 0 && data.raw <= 180000))
+        && (!('rawFormatted' in data) || (data.rawFormatted is string && data.rawFormatted.size() >= 1 && data.rawFormatted.size() <= 32))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReport(data, reportId) {
+      return data.keys().hasAll(['id', 'trigger', 'scope', 'period', 'bucket', 'generatedAt', 'createdAt', 'entries'])
+        && data.keys().hasOnly(['id', 'trigger', 'scope', 'period', 'bucket', 'generatedAt', 'createdAt', 'entries'])
+        && data.id is string
+        && data.id == reportId
+        && data.trigger in ['scheduled', 'manual']
+        && data.scope == 'global'
+        && isValidPeriod(data.period)
+        && data.bucket is string
+        && data.bucket.size() >= 4
+        && data.bucket.size() <= 20
+        && data.bucket.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.generatedAt is string
+        && data.generatedAt.size() >= 10
+        && data.generatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.entries is list
+        && data.entries.size() <= 10
+        && (data.entries.size() == 0 || data.entries[0] is map);
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isEmailVerified()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isEmailVerified()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'updatedAt']);
+      allow delete: if false;
+
+      match /history/{scoreId} {
+        allow get: if isValidId(userId) && isValidId(scoreId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(scoreId)
+          && isOwner(userId)
+          && isEmailVerified()
+          && isValidScoreHistory(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update, delete: if false;
+      }
+    }
+
+    match /boards/{boardId} {
+      allow get: if isValidId(boardId) && resource.data.scope is string;
+      allow list: if false;
+      allow create: if isValidId(boardId)
+        && isEmailVerified()
+        && isValidBoardMeta(incoming(), boardId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(boardId)
+        && isEmailVerified()
+        && isValidBoardMeta(incoming(), boardId)
+        && incoming().boardId == existing().boardId
+        && incoming().scope == existing().scope
+        && incoming().period == existing().period
+        && incoming().bucket == existing().bucket
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt']);
+      allow delete: if false;
+
+      match /entries/{userId} {
+        allow get: if isValidId(boardId) && isValidId(userId) && resource.data.points >= 0;
+        allow list: if isValidId(boardId) && resource.data.points >= 0;
+        allow create: if isValidId(boardId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isEmailVerified()
+          && isValidLeaderboardEntry(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (exists(/databases/$(database)/documents/boards/$(boardId))
+              || existsAfter(/databases/$(database)/documents/boards/$(boardId)));
+        allow update: if isValidId(boardId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isEmailVerified()
+          && isValidLeaderboardEntry(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().points >= existing().points
+          && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'points', 'raw', 'rawFormatted', 'updatedAt'])
+          && exists(/databases/$(database)/documents/boards/$(boardId));
+        allow delete: if false;
+      }
+    }
+
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && resource.data.scope == 'global';
+      allow list: if resource.data.scope == 'global';
+      allow create: if isValidId(reportId)
+        && isEmailVerified()
+        && isValidReport(incoming(), reportId)
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

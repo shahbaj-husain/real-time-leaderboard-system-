@@ -4,11 +4,14 @@
 
   const state = {
     token: localStorage.getItem('rta_token') || null,
+    uid: null,
     username: localStorage.getItem('rta_username') || null,
     games: /** @type {Array<{id:string,label:string,unit:string,rawIsBetterWhen?:string}>} */ ([]),
     activeTab: 'leaderboard',
     es: /** @type {EventSource|null} */ (null),
     bc: /** @type {BroadcastChannel|null} */ (null),
+    fbUnsub: /** @type {(() => void)|null} */ (null),
+    firebaseMode: false,
     staticMode: false,
     modalSession: 0,
   };
@@ -356,7 +359,55 @@
   }
 
   // ---------- API helper ----------
+  async function firebaseApi(path, options = {}) {
+    const fb = window.RealtimeFirebase;
+    const url = new URL(path, 'https://local.arena');
+    const pathname = url.pathname.replace(/^\/+/, '/');
+    const method = (options.method || 'GET').toUpperCase();
+    const body = options.body ? JSON.parse(options.body) : {};
+
+    if (pathname === '/api/games' && method === 'GET') {
+      return fb.listGames();
+    }
+    if (pathname === '/api/scores' && method === 'POST') {
+      return fb.submitScore(body.game, Number(body.score));
+    }
+    if (pathname === '/api/history' && method === 'GET') {
+      const limit = Math.min(Math.max(1, Number(url.searchParams.get('limit') || 50)), 100);
+      const game = url.searchParams.get('game') || undefined;
+      return fb.getHistory(limit, game);
+    }
+    if (pathname.startsWith('/api/leaderboard/') && method === 'GET') {
+      const scope = decodeURIComponent(pathname.slice('/api/leaderboard/'.length));
+      const period = url.searchParams.get('period') || 'alltime';
+      const limit = Math.min(Math.max(1, Number(url.searchParams.get('limit') || 20)), 100);
+      return fb.getLeaderboard(scope, period, limit);
+    }
+    if (pathname.startsWith('/api/rank/') && method === 'GET') {
+      const scope = decodeURIComponent(pathname.slice('/api/rank/'.length));
+      const period = url.searchParams.get('period') || 'alltime';
+      return fb.getRank(scope, period);
+    }
+    if (pathname === '/api/reports/top-players' && method === 'GET') {
+      const scope = url.searchParams.get('scope') || 'global';
+      const period = url.searchParams.get('period') || 'daily';
+      const limit = Math.min(Math.max(1, Number(url.searchParams.get('limit') || 10)), 100);
+      return fb.getLeaderboard(scope, period, limit);
+    }
+    if (pathname === '/api/reports/history' && method === 'GET') {
+      const limit = Math.min(Math.max(1, Number(url.searchParams.get('limit') || 10)), 100);
+      return fb.getReportsHistory(limit);
+    }
+    if (pathname === '/api/reports/generate' && method === 'POST') {
+      return fb.generateReport(body.period || 'daily');
+    }
+    throw new Error(`Unsupported Firebase route ${pathname}`);
+  }
+
   async function api(path, options = {}) {
+    if (state.firebaseMode && window.RealtimeFirebase) {
+      return firebaseApi(path, options);
+    }
     if (state.staticMode) {
       return staticApi(path, options);
     }
@@ -391,7 +442,10 @@
   }
 
   // ---------- auth ----------
-  function isLoggedIn() { return Boolean(state.token); }
+  function isLoggedIn() {
+    if (state.firebaseMode) return Boolean(state.uid);
+    return Boolean(state.token);
+  }
 
   function setSession(token, username) {
     state.token = token;
@@ -402,7 +456,23 @@
     showApp();
   }
 
-  function clearSession() {
+  async function clearSession() {
+    if (state.firebaseMode && window.RealtimeFirebase) {
+      try {
+        await window.RealtimeFirebase.signOutUser();
+      } catch (err) {
+        toast(err.message || 'Sign out failed', 'error');
+        return;
+      }
+      state.uid = null;
+      state.username = null;
+      state.token = null;
+      state.activeTab = 'leaderboard';
+      renderAuthStatus();
+      showApp();
+      toast('Signed out', 'info');
+      return;
+    }
     state.token = null;
     state.username = null;
     localStorage.removeItem('rta_token');
@@ -415,14 +485,43 @@
   function renderAuthStatus() {
     const el = $('#authStatus');
     if (isLoggedIn()) {
-      el.innerHTML = `<span class="who">Playing as <strong>${escapeHtml(state.username)}</strong></span><button id="logoutBtn" class="ghost-btn" type="button">Log out</button>`;
+      el.innerHTML = `<span class="who">Playing as <strong>${escapeHtml(state.username || 'player')}</strong></span><button id="logoutBtn" class="ghost-btn" type="button">Log out</button>`;
       $('#logoutBtn').addEventListener('click', clearSession);
     } else {
-      el.innerHTML = '<button id="loginLinkBtn" class="ghost-btn" type="button">Log in</button>';
+      el.innerHTML = `<button id="loginLinkBtn" class="ghost-btn" type="button">${state.firebaseMode ? 'Sign in' : 'Log in'}</button>`;
       $('#loginLinkBtn').addEventListener('click', () => {
         state.activeTab = 'play';
         showApp();
       });
+    }
+  }
+
+  async function handleGoogleSignIn() {
+    if (!window.RealtimeFirebase) return;
+    const btn = $('#googleSignInBtn');
+    const note = $('#firebaseAuthNote');
+    note.textContent = '';
+    btn.disabled = true;
+    try {
+      const user = await window.RealtimeFirebase.signInWithGoogle();
+      state.uid = user.uid;
+      state.username = user.username;
+      state.token = 'firebase';
+      renderAuthStatus();
+      showApp();
+      toast(`Welcome, ${user.username}!`, 'success');
+    } catch (err) {
+      const code = err && err.code ? String(err.code) : '';
+      const msg = err && err.message ? String(err.message) : 'Sign-in failed';
+      if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+        note.textContent = `Add "${location.hostname}" under Firebase Console → Authentication → Settings → Authorized domains to enable Google Sign-In here.`;
+      } else if (code === 'auth/popup-closed-by-user') {
+        note.textContent = 'Sign-in popup closed. Click Continue with Google to try again.';
+      } else {
+        note.textContent = msg;
+      }
+    } finally {
+      btn.disabled = false;
     }
   }
 
@@ -459,6 +558,7 @@
   }
 
   function wireAuthForms() {
+    $('#googleSignInBtn').addEventListener('click', handleGoogleSignIn);
     $('#loginForm').addEventListener('submit', handleLogin);
     $('#registerForm').addEventListener('submit', handleRegister);
     $$('.auth-switch-btn').forEach((btn) => btn.addEventListener('click', () => {
@@ -473,6 +573,11 @@
   function showApp() {
     const guestTabs = new Set(['leaderboard', 'reports']);
     const needsAuth = !isLoggedIn() && !guestTabs.has(state.activeTab);
+
+    if ((needsAuth || state.activeTab !== 'leaderboard') && state.fbUnsub) {
+      state.fbUnsub();
+      state.fbUnsub = null;
+    }
 
     $('#authPanel').hidden = !needsAuth;
     for (const tab of ['play', 'leaderboard', 'stats', 'reports']) {
@@ -1464,7 +1569,9 @@
       const row = document.createElement('div');
       row.className = 'ledger-row' + (flash ? ' flash' : '');
       row.dataset.rank = String(entry.rank);
-      const isYou = state.username && entry.username === state.username;
+      const isYou = state.uid
+        ? entry.userId === state.uid
+        : Boolean(state.username && entry.username === state.username);
       row.innerHTML = `
         <span class="ledger-rank">${entry.rank}</span>
         <span class="ledger-name">${escapeHtml(entry.username)}${isYou ? '<span class="you-tag">you</span>' : ''}</span>
@@ -1495,6 +1602,26 @@
     }
   }
 
+  async function updateRankBanner(scope, period) {
+    const banner = $('#myLbRank');
+    if (!isLoggedIn()) {
+      banner.hidden = true;
+      return;
+    }
+    try {
+      const myRank = await api(`/api/rank/${encodeURIComponent(scope)}?period=${period}`);
+      if (myRank.ranked) {
+        const rawPart = myRank.rawFormatted ? ` · ${escapeHtml(myRank.rawFormatted)}` : '';
+        banner.innerHTML = `<span>Your standing (${escapeHtml(period)})</span><strong>#${myRank.rank} of ${myRank.totalRanked} · ${myRank.points} pts${rawPart}</strong>`;
+        banner.hidden = false;
+      } else {
+        banner.hidden = true;
+      }
+    } catch {
+      banner.hidden = true;
+    }
+  }
+
   async function loadLeaderboard(liveUpdate = false) {
     try {
       populateScopeOptions(await ensureGamesLoaded());
@@ -1503,30 +1630,42 @@
     const period = $('#lbPeriod').value;
     const table = $('#lbTable');
     const banner = $('#myLbRank');
+    const liveEl = $('#lbLive');
+
+    if (state.firebaseMode && window.RealtimeFirebase) {
+      if (state.fbUnsub) {
+        state.fbUnsub();
+        state.fbUnsub = null;
+      }
+      table.innerHTML = '<p class="hint">Loading live standings...</p>';
+      liveEl.textContent = 'Live Cloud Firestore updates active';
+      liveEl.hidden = false;
+
+      let firstSnapshot = true;
+      state.fbUnsub = window.RealtimeFirebase.subscribeLeaderboard(
+        scope,
+        period,
+        20,
+        (snapshot) => {
+          renderLedger(table, snapshot.entries, { flash: !firstSnapshot });
+          firstSnapshot = false;
+          void updateRankBanner(scope, period);
+        },
+        (err) => {
+          table.innerHTML = `<p class="ledger-empty">Could not load live standings: ${escapeHtml(err.message)}</p>`;
+          banner.hidden = true;
+        }
+      );
+      return;
+    }
+
     if (!liveUpdate) table.innerHTML = '<p class="hint">Loading...</p>';
     try {
       const snapshot = await api(`/api/leaderboard/${encodeURIComponent(scope)}?period=${period}&limit=20`);
       renderLedger(table, snapshot.entries, { flash: liveUpdate });
-      const liveEl = $('#lbLive');
       liveEl.textContent = state.staticMode ? 'Live tab sync active (browser storage mode)' : 'Live SSE updates active';
       liveEl.hidden = false;
-
-      if (isLoggedIn()) {
-        try {
-          const myRank = await api(`/api/rank/${encodeURIComponent(scope)}?period=${period}`);
-          if (myRank.ranked) {
-            const rawPart = myRank.rawFormatted ? ` · ${escapeHtml(myRank.rawFormatted)}` : '';
-            banner.innerHTML = `<span>Your standing (${escapeHtml(period)})</span><strong>#${myRank.rank} of ${myRank.totalRanked} · ${myRank.points} pts${rawPart}</strong>`;
-            banner.hidden = false;
-          } else {
-            banner.hidden = true;
-          }
-        } catch {
-          banner.hidden = true;
-        }
-      } else {
-        banner.hidden = true;
-      }
+      await updateRankBanner(scope, period);
     } catch (err) {
       table.innerHTML = `<p class="ledger-empty">${escapeHtml(err.message)}</p>`;
       banner.hidden = true;
@@ -1542,6 +1681,13 @@
   async function loadStats() {
     const ranksEl = $('#myRanks');
     const historyEl = $('#myHistory');
+    const handleForm = $('#handleForm');
+    if (state.firebaseMode) {
+      handleForm.hidden = false;
+      $('#handleInput').value = state.username || '';
+    } else {
+      handleForm.hidden = true;
+    }
     ranksEl.innerHTML = '<p class="hint">Loading...</p>';
     historyEl.innerHTML = '';
     try {
@@ -1626,8 +1772,13 @@
   function wireReportsControls() {
     $('#repPeriod').addEventListener('change', loadReports);
     $('#genReport').addEventListener('click', async () => {
+      if (state.firebaseMode && !isLoggedIn()) {
+        toast('Sign in with Google to generate and archive a report', 'info');
+        return;
+      }
       try {
-        await api('/api/reports/generate', { method: 'POST' });
+        const period = $('#repPeriod').value;
+        await api('/api/reports/generate', { method: 'POST', body: JSON.stringify({ period }) });
         toast('Report generated', 'success');
         loadReports();
       } catch (err) {
@@ -1636,8 +1787,25 @@
     });
   }
 
+  function wireStatsControls() {
+    $('#handleForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!state.firebaseMode || !window.RealtimeFirebase) return;
+      const nextName = $('#handleInput').value.trim();
+      try {
+        const updated = await window.RealtimeFirebase.updateUsername(nextName);
+        state.username = updated.username;
+        renderAuthStatus();
+        toast(`Handle updated to ${updated.username}`, 'success');
+      } catch (err) {
+        toast(err.message || 'Could not update handle', 'error');
+      }
+    });
+  }
+
   // ---------- live updates ----------
   function connectLiveUpdates() {
+    if (state.firebaseMode) return;
     if (state.staticMode) {
       if (typeof BroadcastChannel !== 'undefined' && !state.bc) {
         state.bc = new BroadcastChannel('rta_live');
@@ -1683,10 +1851,49 @@
   }
 
   async function boot() {
+    if (window.RealtimeFirebase) {
+      state.firebaseMode = true;
+      $('#firebaseAuthWrap').hidden = false;
+      $('#legacyAuthWrap').hidden = true;
+      $('#authHint').textContent = 'Google Sign-In keeps your rank synced live across laptop, phone, and every browser.';
+
+      wireAuthForms();
+      wireTabs();
+      wireModal();
+      wireLeaderboardControls();
+      wireReportsControls();
+      wireStatsControls();
+
+      let initialResolved = false;
+      window.RealtimeFirebase.onAuthChange((fbUser) => {
+        if (fbUser) {
+          state.uid = fbUser.uid;
+          state.username = fbUser.username;
+          state.token = 'firebase';
+        } else {
+          state.uid = null;
+          state.username = null;
+          state.token = null;
+        }
+        renderAuthStatus();
+        if (!initialResolved) {
+          initialResolved = true;
+          showApp();
+        } else if (state.activeTab === 'leaderboard') {
+          void updateRankBanner($('#lbScope').value || 'global', $('#lbPeriod').value);
+        }
+      });
+      return;
+    }
+
     const hasBackend = await detectBackend();
     state.staticMode = !hasBackend;
+    $('#firebaseAuthWrap').hidden = true;
+    $('#legacyAuthWrap').hidden = false;
     if (state.staticMode) {
-      $('#authHint').textContent = 'Static GitHub Pages mode — accounts and scores save locally in your browser and sync across open tabs.';
+      $('#authHint').textContent = 'Static browser mode — accounts and scores save locally and sync across open tabs.';
+    } else {
+      $('#authHint').textContent = 'No email needed — pick any username to start competing.';
     }
 
     if (state.token) {
@@ -1706,6 +1913,7 @@
     wireModal();
     wireLeaderboardControls();
     wireReportsControls();
+    wireStatsControls();
     connectLiveUpdates();
     showApp();
   }

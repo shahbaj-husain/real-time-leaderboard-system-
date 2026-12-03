@@ -1,10 +1,10 @@
 # Realtime Arena — Real-Time Leaderboard System
 
-A full-stack real-time arcade leaderboard system featuring 9 competitive browser skill games, user accounts, live ranking updates, score history tracking, and scheduled top-player reports.
+A full-stack real-time arcade leaderboard system featuring 9 competitive browser skill games, Google Sign-In accounts, live Cloud Firestore ranking updates across devices, score history tracking, and top-player reports.
 
-Runs seamlessly in **dual mode**:
-- **GitHub Pages / Static Mode**: Automatically runs on static hosts with persistent browser storage (`localStorage`) and real-time cross-tab synchronization (`BroadcastChannel`).
-- **Full-Stack Node.js Mode**: Runs with a zero-dependency TypeScript HTTP server, `data/db.json` persistence, Server-Sent Events (`/api/stream`), and scheduled report snapshots.
+Runs seamlessly across environments:
+- **Firebase Cloud Mode (GitHub Pages & Web)**: Uses Firebase Authentication (Google Sign-In) and Cloud Firestore (`onSnapshot`) so players on laptops, phones, and any browser share the exact same live leaderboard in real time.
+- **Full-Stack Node.js API Mode**: Includes a zero-dependency TypeScript HTTP server, `data/db.json` persistence, Server-Sent Events (`/api/stream`), and scheduled report snapshots.
 
 ---
 
@@ -26,24 +26,23 @@ Runs seamlessly in **dual mode**:
 
 ## Key Features
 
+- **Real-Time Multi-Device Sync**: Live Cloud Firestore `onSnapshot` listeners push rank updates instantly across desktop and mobile browsers (even when hosted statically on GitHub Pages).
 - **Multi-Period Leaderboards**: Tracks **Daily**, **Weekly** (ISO week), **Monthly**, and **All-Time** rankings separately for each game plus a **Global** leaderboard combining your personal best across all 9 games.
-- **Sorted-Set Ranking Engine**: Uses an in-memory Redis-compatible `SortedSet` (`ZADD`, `ZINCRBY`, `ZRANK`, `ZREVRANK`, `ZREVRANGE`) with deterministic tie-breaking.
-- **Real-Time Updates**: Live Server-Sent Events (`/api/stream`) in Node.js mode and `BroadcastChannel` sync in GitHub Pages static mode.
-- **User Accounts & Stats**: Salted `scrypt` password hashing, HS256 signed auth tokens, personal rank cards, and recent score history.
-- **Scheduled & On-Demand Reports**: Generates top-player snapshots on a configurable interval (`REPORT_INTERVAL_MS`) or manually from the **Reports** tab.
+- **Google Auth & Custom Handle**: Sign in once with Google and customize your 3–24 character arcade handle inside **My stats**.
+- **Top-Player Reports**: View top-10 global snapshots and generate archived reports on demand.
 
 ---
 
 ## Deploying to GitHub Pages
 
-The `docs/` folder contains the compact static bundle (`index.html`, `styles.css`, `app.js`, `.nojekyll`) ready for GitHub Pages.
+The `docs/` folder contains the compact pre-bundled static site (`index.html`, `styles.css`, `app.js`, `firebase-bridge.js`, `.nojekyll`) ready for GitHub Pages.
 
 1. Make sure your GitHub repository visibility is **Public** (required for free GitHub Pages).
-2. Push your code to `main` (or `master`).
-3. The included workflow (`.github/workflows/deploy-pages.yml`) uses `enablement: true` to automatically configure and deploy GitHub Pages from `docs/`.
-4. Alternatively, in **Settings → Pages**, you can choose **Deploy from a branch** → `main` → `/docs`.
+2. In your GitHub repo, go to **Settings → Pages** and set **Source** to **GitHub Actions** (or **Deploy from a branch** → `main` → `/docs`).
+3. Push your code to `main` (or `master`) so `.github/workflows/deploy-pages.yml` deploys `docs/`.
+4. **Enable Google Sign-In on your GitHub Pages domain**: Open [Firebase Console → Authentication → Settings → Authorized domains](https://console.firebase.google.com/project/graphite-force-fg33w/authentication/settings) and add `<your-username>.github.io`.
 
-Whenever you edit `public/`, run `npm run build:pages` (also included in `npm run build`) to refresh `docs/`.
+Whenever you edit `client/` or `public/`, run `npm run build` (which compiles TypeScript, bundles `public/firebase-bridge.js`, and refreshes `docs/`).
 
 ---
 
