@@ -1,0 +1,24 @@
+{
+  "name": "realtime-leaderboard-system",
+  "private": true,
+  "version": "1.0.0",
+  "description": "A real-time leaderboard backend with auth, scoring across multiple games, live rankings, and scheduled top-player reports.",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc && npm run build:pages",
+    "build:pages": "node -e \"const fs=require('fs');fs.mkdirSync('docs',{recursive:true});for(const f of['index.html','styles.css','app.js'])fs.copyFileSync('public/'+f,'docs/'+f);fs.writeFileSync('docs/.nojekyll','');\"",
+    "start": "node dist/server.js",
+    "dev": "tsx watch src/server.ts",
+    "lint": "tsc --noEmit",
+    "test": "npm run build && bash test/smoke-test.sh"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "tsx": "^4.21.0",
+    "typescript": "^7.0.2"
+  },
+  "license": "MIT"
+}

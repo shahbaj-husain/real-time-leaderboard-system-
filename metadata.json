@@ -1,0 +1,6 @@
+{
+  "name": "Realtime Arena — Leaderboard",
+  "description": "A real-time leaderboard system with user authentication, multi-game scoring, live SSE rankings, and scheduled top-player reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

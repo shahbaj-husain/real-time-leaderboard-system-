@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Realtime Arena — Leaderboard</title>
+<meta name="description" content="Real-time multi-game arcade leaderboard with live rankings, personal stats, and scheduled top-player reports." />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">&#9670;</span>
+      <span class="brand-name">Realtime Arena</span>
+    </div>
+    <div id="authStatus" class="auth-status"></div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab" data-tab="play" type="button">Play</button>
+    <button class="tab" data-tab="leaderboard" type="button">Leaderboard</button>
+    <button class="tab" data-tab="stats" type="button">My stats</button>
+    <button class="tab" data-tab="reports" type="button">Reports</button>
+  </nav>
+
+  <main id="app">
+
+    <section id="authPanel" class="panel auth-panel">
+      <div class="auth-card">
+        <div class="auth-switch">
+          <button class="auth-switch-btn is-active" data-auth="login" type="button">Log in</button>
+          <button class="auth-switch-btn" data-auth="register" type="button">Create account</button>
+        </div>
+        <form id="loginForm" class="auth-form">
+          <label>Username <input name="username" autocomplete="username" required /></label>
+          <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
+          <button type="submit">Log in</button>
+          <p class="form-note" id="loginNote"></p>
+        </form>
+        <form id="registerForm" class="auth-form" hidden>
+          <label>Username <input name="username" minlength="3" maxlength="24" autocomplete="username" required /></label>
+          <label>Password <input name="password" type="password" minlength="4" autocomplete="new-password" required /></label>
+          <button type="submit">Create account</button>
+          <p class="form-note" id="registerNote"></p>
+        </form>
+        <p class="auth-hint" id="authHint">No email needed — pick any username to start competing.</p>
+      </div>
+    </section>
+
+    <section id="playTab" class="panel" hidden>
+      <h1>Pick a game</h1>
+      <p class="lede">Every score you post updates the leaderboard immediately. Play all nine games — your global rank is the sum of your best in each.</p>
+      <div class="game-grid" id="gameGrid"></div>
+    </section>
+
+    <section id="leaderboardTab" class="panel" hidden>
+      <div class="panel-head">
+        <h1>Leaderboard</h1>
+        <div class="controls">
+          <select id="lbScope" aria-label="Game"></select>
+          <select id="lbPeriod" aria-label="Period">
+            <option value="daily">Today</option>
+            <option value="weekly">This week</option>
+            <option value="monthly">This month</option>
+            <option value="alltime" selected>All time</option>
+          </select>
+        </div>
+      </div>
+      <p class="live-status" id="lbLive" hidden>Live updates active</p>
+      <div id="myLbRank" class="rank-banner" hidden></div>
+      <div id="lbTable" class="ledger"></div>
+    </section>
+
+    <section id="statsTab" class="panel" hidden>
+      <h1>My stats</h1>
+      <div id="myRanks" class="rank-cards"></div>
+      <h2>Recent scores</h2>
+      <div id="myHistory" class="ledger"></div>
+    </section>
+
+    <section id="reportsTab" class="panel" hidden>
+      <div class="panel-head">
+        <h1>Top players report</h1>
+        <div class="controls">
+          <select id="repPeriod" aria-label="Report period">
+            <option value="daily" selected>Today</option>
+            <option value="weekly">This week</option>
+            <option value="monthly">This month</option>
+            <option value="alltime">All time</option>
+          </select>
+          <button id="genReport" type="button">Generate report now</button>
+        </div>
+      </div>
+      <div id="repTable" class="ledger"></div>
+      <h2>Report history <span class="hint">— generated automatically on a schedule</span></h2>
+      <div id="repHistory" class="report-history"></div>
+    </section>
+
+  </main>
+
+  <div id="gameModal" class="modal" hidden>
+    <div class="modal-card">
+      <button id="closeModal" class="modal-close" aria-label="Close">&times;</button>
+      <div id="gameModalBody"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
