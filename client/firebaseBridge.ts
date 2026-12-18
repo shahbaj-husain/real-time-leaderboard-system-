@@ -37,23 +37,6 @@ export enum OperationType {
   WRITE = 'write',
 }
 
-export interface FirestoreErrorInfo {
-  error: string;
-  operationType: OperationType;
-  path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
-  };
-}
-
 export type TimePeriod = 'daily' | 'weekly' | 'monthly' | 'alltime';
 
 export interface ClientGameDef {
@@ -193,26 +176,20 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 let cachedProfile: ClientUser | null = null;
 
-function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
-    operationType,
-    path,
-  };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+function handleFirestoreError(error: unknown, operationType: OperationType, _path: string | null): never {
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const code = typeof error === 'object' && error !== null && 'code' in error
+    ? String((error as { code?: unknown }).code || '')
+    : '';
+  // Avoid logging user emails, UIDs, or document paths. These errors can be
+  // shown directly in the app, and those values are not needed for diagnosis.
+  console.error('Firestore Error:', { operationType, code: code || 'unknown' });
+  const permissionDenied = code.includes('permission-denied') || /missing or insufficient permissions/i.test(rawMessage);
+  throw new Error(
+    permissionDenied
+      ? 'The database rejected this request. Check your account permissions and try again.'
+      : 'A database error occurred. Please try again.'
+  );
 }
 
 async function testConnection(): Promise<void> {
