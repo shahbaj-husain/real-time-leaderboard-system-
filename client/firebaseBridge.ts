@@ -562,7 +562,6 @@ export function subscribeLeaderboard(
 
   const q = query(
     collection(db, 'boards', bId, 'entries'),
-    where('points', '>=', 0),
     orderBy('points', 'desc'),
     limit(limitCount)
   );
@@ -600,7 +599,6 @@ export async function getLeaderboard(
 
   const q = query(
     collection(db, 'boards', bId, 'entries'),
-    where('points', '>=', 0),
     orderBy('points', 'desc'),
     limit(limitCount)
   );
@@ -646,7 +644,7 @@ export async function getRank(scope: string, period: TimePeriod) {
   let topSnap;
   try {
     topSnap = await getDocs(
-      query(collection(db, 'boards', bId, 'entries'), where('points', '>=', 0), orderBy('points', 'desc'), limit(100))
+      query(collection(db, 'boards', bId, 'entries'), orderBy('points', 'desc'), limit(100))
     );
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, listPath);

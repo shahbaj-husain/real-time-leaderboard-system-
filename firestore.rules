@@ -194,7 +194,9 @@ service cloud.firestore {
 
       match /entries/{userId} {
         allow get: if isValidId(boardId) && isValidId(userId) && resource.data.points >= 0;
-        allow list: if isValidId(boardId) && resource.data.points >= 0;
+        // Leaderboards are public. Restrict the query by the validated board path;
+        // score documents are validated when users write them.
+        allow list: if isValidId(boardId);
         allow create: if isValidId(boardId)
           && isValidId(userId)
           && isOwner(userId)
