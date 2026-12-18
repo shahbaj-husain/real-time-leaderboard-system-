@@ -173,7 +173,9 @@ service cloud.firestore {
     }
 
     match /boards/{boardId} {
-      allow get: if isValidId(boardId) && resource.data.scope is string;
+      // Board metadata contains no private data. Allow reads on valid board paths,
+      // including before the first score creates the board document.
+      allow get: if isValidId(boardId);
       allow list: if false;
       allow create: if isValidId(boardId)
         && isEmailVerified()
@@ -193,7 +195,8 @@ service cloud.firestore {
       allow delete: if false;
 
       match /entries/{userId} {
-        allow get: if isValidId(boardId) && isValidId(userId) && resource.data.points >= 0;
+        // Users must be able to check their own score document before it exists.
+        allow get: if isValidId(boardId) && isValidId(userId) && isOwner(userId);
         // Leaderboards are public. Restrict the query by the validated board path;
         // score documents are validated when users write them.
         allow list: if isValidId(boardId);
