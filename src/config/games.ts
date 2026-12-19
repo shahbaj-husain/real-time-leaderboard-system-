@@ -1,8 +1,8 @@
 import { GameDefinition, HttpError } from '../types';
 
 /**
- * Six skill games. Each one's raw score means something different
- * (milliseconds, click count, correct answers, targets, level, WPM) and
+ * Twelve skill games. Each one's raw score means something different
+ * (milliseconds, click count, correct answers, targets, level, WPM, spots, words) and
  * "better" points in different directions, so `toPoints` normalizes every
  * game onto the same higher-is-better scale for the shared global board.
  */
@@ -95,6 +95,36 @@ export const GAMES: Record<string, GameDefinition> = {
     minScore: 0,
     maxScore: 3000,
     toPoints: (score) => Math.round(score * 2),
+    formatRaw: (score) => `${Math.round(score)} pts`,
+  },
+  chroma_spot: {
+    id: 'chroma_spot',
+    label: 'Chroma Spot',
+    unit: 'spots / 30s',
+    rawIsBetterWhen: 'higher',
+    minScore: 0,
+    maxScore: 120,
+    toPoints: (spots) => Math.min(5000, Math.round(spots * 45)),
+    formatRaw: (spots) => `${Math.round(spots)} spots`,
+  },
+  word_dash: {
+    id: 'word_dash',
+    label: 'Word Dash',
+    unit: 'words / 45s',
+    rawIsBetterWhen: 'higher',
+    minScore: 0,
+    maxScore: 80,
+    toPoints: (words) => Math.min(5000, Math.round(words * 65)),
+    formatRaw: (words) => `${Math.round(words)} words`,
+  },
+  vector_snake: {
+    id: 'vector_snake',
+    label: 'Vector Snake',
+    unit: 'score',
+    rawIsBetterWhen: 'higher',
+    minScore: 0,
+    maxScore: 2500,
+    toPoints: (score) => Math.min(5000, Math.round(score * 2)),
     formatRaw: (score) => `${Math.round(score)} pts`,
   },
 };

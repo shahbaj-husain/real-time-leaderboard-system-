@@ -30,7 +30,10 @@
             "typing_sprint",
             "stroop_rush",
             "number_rush",
-            "dodge_arena"
+            "dodge_arena",
+            "chroma_spot",
+            "word_dash",
+            "vector_snake"
           ]
         },
         "raw": { "type": "number" },
@@ -57,7 +60,10 @@
             "typing_sprint",
             "stroop_rush",
             "number_rush",
-            "dodge_arena"
+            "dodge_arena",
+            "chroma_spot",
+            "word_dash",
+            "vector_snake"
           ]
         },
         "period": { "type": "string", "enum": ["daily", "weekly", "monthly", "alltime"] },

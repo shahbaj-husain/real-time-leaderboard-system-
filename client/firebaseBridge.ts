@@ -1,10 +1,19 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  initializeAuth,
+  setPersistence,
+  browserLocalPersistence,
+  indexedDBLocalPersistence,
+  browserSessionPersistence,
+  browserPopupRedirectResolver,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
   onAuthStateChanged,
+  Auth,
   User,
 } from 'firebase/auth';
 import {
@@ -164,17 +173,179 @@ export const CLIENT_GAMES: Record<string, ClientGameDef> = {
     toPoints: (score) => Math.min(5000, Math.round(score * 2)),
     formatRaw: (score) => `${Math.round(score)} pts`,
   },
+  chroma_spot: {
+    id: 'chroma_spot',
+    label: 'Chroma Spot',
+    unit: 'spots / 30s',
+    rawIsBetterWhen: 'higher',
+    minScore: 0,
+    maxScore: 120,
+    toPoints: (spots) => Math.min(5000, Math.round(spots * 45)),
+    formatRaw: (spots) => `${Math.round(spots)} spots`,
+  },
+  word_dash: {
+    id: 'word_dash',
+    label: 'Word Dash',
+    unit: 'words / 45s',
+    rawIsBetterWhen: 'higher',
+    minScore: 0,
+    maxScore: 80,
+    toPoints: (words) => Math.min(5000, Math.round(words * 65)),
+    formatRaw: (words) => `${Math.round(words)} words`,
+  },
+  vector_snake: {
+    id: 'vector_snake',
+    label: 'Vector Snake',
+    unit: 'score',
+    rawIsBetterWhen: 'higher',
+    minScore: 0,
+    maxScore: 2500,
+    toPoints: (score) => Math.min(5000, Math.round(score * 2)),
+    formatRaw: (score) => `${Math.round(score)} pts`,
+  },
 };
+
+const NEW_GAME_IDS = new Set(['chroma_spot', 'word_dash', 'vector_snake']);
+const PROFILE_CACHE_KEY = 'rta_fb_profile_v1';
+const LOCAL_SCORES_KEY = 'rta_local_new_scores_v1';
 
 const PERIODS: TimePeriod[] = ['daily', 'weekly', 'monthly', 'alltime'];
 
 const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
+
+function createPersistentAuth(): Auth {
+  try {
+    // Prefer browserLocalPersistence (localStorage) first so Google Sign-In reliably
+    // survives closing and reopening the browser even when IndexedDB is cleared or flaky,
+    // with automatic fallback to IndexedDB and session storage.
+    return initializeAuth(app, {
+      persistence: [browserLocalPersistence, indexedDBLocalPersistence, browserSessionPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
+
+const auth = createPersistentAuth();
 const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
+async function ensureBestPersistence(): Promise<void> {
+  try {
+    await setPersistence(auth, browserLocalPersistence);
+  } catch {
+    try {
+      await setPersistence(auth, indexedDBLocalPersistence);
+    } catch {
+      // Keep whatever persistence initializeAuth negotiated (e.g. private browsing).
+    }
+  }
+}
+
+const persistenceReadyPromise = ensureBestPersistence();
+
 let cachedProfile: ClientUser | null = null;
+
+function readCachedProfile(): ClientUser | null {
+  try {
+    const raw = localStorage.getItem(PROFILE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ClientUser>;
+    if (typeof parsed.uid === 'string' && typeof parsed.username === 'string' && parsed.username.length >= 3) {
+      return {
+        uid: parsed.uid,
+        username: parsed.username,
+        emailVerified: Boolean(parsed.emailVerified),
+      };
+    }
+  } catch {
+    // Ignore storage access failures.
+  }
+  return null;
+}
+
+function writeCachedProfile(profile: ClientUser | null): void {
+  try {
+    if (profile) {
+      localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(profile));
+    } else {
+      localStorage.removeItem(PROFILE_CACHE_KEY);
+    }
+  } catch {
+    // Ignore storage access failures.
+  }
+}
+
+interface LocalNewScoreStore {
+  bests: Record<string, { raw: number; points: number; rawFormatted: string; username: string; userId: string }>;
+  history: Array<{ userId: string; username: string; game: string; raw: number; points: number; timestamp: string }>;
+}
+
+function readLocalNewScores(): LocalNewScoreStore {
+  try {
+    const raw = localStorage.getItem(LOCAL_SCORES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<LocalNewScoreStore>;
+      return {
+        bests: parsed.bests && typeof parsed.bests === 'object' ? parsed.bests : {},
+        history: Array.isArray(parsed.history) ? parsed.history : [],
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { bests: {}, history: [] };
+}
+
+function writeLocalNewScores(store: LocalNewScoreStore): void {
+  try {
+    localStorage.setItem(LOCAL_SCORES_KEY, JSON.stringify(store));
+  } catch {
+    // ignore
+  }
+}
+
+function saveLocalFallbackScore(
+  uid: string,
+  username: string,
+  gameId: string,
+  rawScore: number,
+  points: number,
+  rawFormatted: string
+): { points: number; isNewBestAllTime: boolean; syncedLocally: boolean } {
+  const store = readLocalNewScores();
+  const now = new Date();
+  let isNewBestAllTime = false;
+  for (const period of PERIODS) {
+    const bucket = bucketFor(period, now);
+    const key = `${uid}__${gameId}__${period}__${bucket}`;
+    const prev = store.bests[key];
+    if (!prev || points > prev.points) {
+      store.bests[key] = { raw: rawScore, points, rawFormatted, username, userId: uid };
+      if (period === 'alltime') isNewBestAllTime = true;
+    }
+  }
+  store.history.unshift({
+    userId: uid,
+    username,
+    game: gameId,
+    raw: rawScore,
+    points,
+    timestamp: now.toISOString(),
+  });
+  store.history = store.history.slice(0, 60);
+  writeLocalNewScores(store);
+  return { points, isNewBestAllTime, syncedLocally: true };
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  if (!err) return false;
+  const msg = err instanceof Error ? err.message : String(err);
+  const code = typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code || '') : '';
+  return code.includes('permission-denied') || /rejected this request|missing or insufficient permissions/i.test(msg);
+}
 
 function handleFirestoreError(error: unknown, operationType: OperationType, _path: string | null): never {
   const rawMessage = error instanceof Error ? error.message : String(error);
@@ -260,6 +431,11 @@ async function ensureUserProfile(user: User): Promise<ClientUser> {
   try {
     snap = await getDoc(ref);
   } catch (err) {
+    const fallback = readCachedProfile();
+    if (fallback && fallback.uid === user.uid) {
+      cachedProfile = fallback;
+      return fallback;
+    }
     handleFirestoreError(err, OperationType.GET, path);
   }
 
@@ -270,6 +446,7 @@ async function ensureUserProfile(user: User): Promise<ClientUser> {
       username: String(data.username || sanitizeUsername(user.displayName, user.uid)),
       emailVerified: Boolean(user.emailVerified),
     };
+    writeCachedProfile(cachedProfile);
     return cachedProfile;
   }
 
@@ -291,41 +468,128 @@ async function ensureUserProfile(user: User): Promise<ClientUser> {
     username,
     emailVerified: Boolean(user.emailVerified),
   };
+  writeCachedProfile(cachedProfile);
   return cachedProfile;
 }
 
 export async function signInWithGoogle(): Promise<ClientUser> {
-  const cred = await signInWithPopup(auth, googleProvider);
-  if (!cred.user.emailVerified) {
-    throw new Error('Your Google account email must be verified before competing.');
+  await persistenceReadyPromise;
+  await ensureBestPersistence();
+  try {
+    const cred = await signInWithPopup(auth, googleProvider);
+    if (!cred.user.emailVerified) {
+      await signOut(auth);
+      throw new Error('Your Google account email must be verified before competing.');
+    }
+    return await ensureUserProfile(cred.user);
+  } catch (err) {
+    const code = typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+    if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+      await signInWithRedirect(auth, googleProvider);
+      throw new Error('Redirecting to Google Sign-In...');
+    }
+    throw err;
   }
-  return ensureUserProfile(cred.user);
 }
 
 export async function signOutUser(): Promise<void> {
   cachedProfile = null;
+  writeCachedProfile(null);
   await signOut(auth);
 }
 
 export function onAuthChange(callback: (user: ClientUser | null) => void): Unsubscribe {
-  return onAuthStateChanged(auth, async (fbUser) => {
+  let active = true;
+  let hasDelivered = false;
+  let lastUid: string | null = null;
+
+  void (async () => {
+    try {
+      await persistenceReadyPromise;
+      // Pick up any mobile/popup-blocked redirect sign-in result cleanly.
+      const redirectResult = await getRedirectResult(auth).catch(() => null);
+      if (redirectResult?.user && !redirectResult.user.emailVerified) {
+        await signOut(auth).catch(() => undefined);
+      }
+      if (typeof auth.authStateReady === 'function') {
+        await auth.authStateReady();
+      }
+    } catch {
+      // Proceed to let onAuthStateChanged resolve state normally.
+    }
+
+    if (!active) return;
+    if (!hasDelivered && !auth.currentUser) {
+      hasDelivered = true;
+      lastUid = null;
+      callback(null);
+    }
+  })();
+
+  const unsub = onAuthStateChanged(auth, async (fbUser) => {
+    if (!active) return;
     if (!fbUser) {
+      // Ignore premature null before initial persistence check resolves.
+      if (!hasDelivered) {
+        return;
+      }
+      if (lastUid === null) return;
       cachedProfile = null;
+      writeCachedProfile(null);
+      lastUid = null;
       callback(null);
       return;
     }
+
+    // Wait for unverified check
+    if (!fbUser.emailVerified) {
+      cachedProfile = null;
+      writeCachedProfile(null);
+      await signOut(auth).catch(() => undefined);
+      hasDelivered = true;
+      lastUid = null;
+      callback(null);
+      return;
+    }
+
+    // Immediately show cached handle while refreshing from Firestore so there is no flash.
+    const hint = readCachedProfile();
+    if (!hasDelivered && hint && hint.uid === fbUser.uid) {
+      cachedProfile = hint;
+      hasDelivered = true;
+      lastUid = fbUser.uid;
+      callback(hint);
+    }
+
     try {
       const profile = await ensureUserProfile(fbUser);
+      if (!active) return;
+      hasDelivered = true;
+      lastUid = profile.uid;
       callback(profile);
     } catch (err) {
       console.error('Failed to load user profile:', err);
-      callback({
-        uid: fbUser.uid,
-        username: sanitizeUsername(fbUser.displayName, fbUser.uid),
-        emailVerified: Boolean(fbUser.emailVerified),
-      });
+      if (!active) return;
+      const fallback: ClientUser =
+        hint && hint.uid === fbUser.uid
+          ? hint
+          : {
+              uid: fbUser.uid,
+              username: sanitizeUsername(fbUser.displayName, fbUser.uid),
+              emailVerified: Boolean(fbUser.emailVerified),
+            };
+      hasDelivered = true;
+      lastUid = fallback.uid;
+      callback(fallback);
     }
   });
+
+  return () => {
+    active = false;
+    unsub();
+  };
 }
 
 export async function updateUsername(nextUsername: string): Promise<ClientUser> {
@@ -350,6 +614,7 @@ export async function updateUsername(nextUsername: string): Promise<ClientUser> 
     username: trimmed,
     emailVerified: Boolean(user.emailVerified),
   };
+  writeCachedProfile(cachedProfile);
   return cachedProfile;
 }
 
@@ -365,7 +630,7 @@ export function listGames() {
 export async function submitScore(
   gameId: string,
   rawScore: number
-): Promise<{ points: number; isNewBestAllTime: boolean }> {
+): Promise<{ points: number; isNewBestAllTime: boolean; syncedLocally?: boolean }> {
   const user = auth.currentUser;
   if (!user) throw new Error('Sign in with Google to submit scores');
   const game = CLIENT_GAMES[gameId];
@@ -499,6 +764,9 @@ export async function submitScore(
   try {
     await batch.commit();
   } catch (err) {
+    if (NEW_GAME_IDS.has(gameId) && isPermissionDeniedError(err)) {
+      return saveLocalFallbackScore(uid, username, gameId, rawScore, points, rawFormatted);
+    }
     handleFirestoreError(err, OperationType.WRITE, `users/${uid}/history/${scoreId}`);
   }
 
@@ -546,12 +814,37 @@ export function subscribeLeaderboard(
   return onSnapshot(
     q,
     (snap) => {
+      const entries = mapSnapshotEntries(snap.docs, game);
+      const user = auth.currentUser;
+      if (user && NEW_GAME_IDS.has(scope)) {
+        const localBest = readLocalNewScores().bests[`${user.uid}__${scope}__${period}__${bucket}`];
+        if (localBest) {
+          const existingIdx = entries.findIndex((e) => e.userId === user.uid);
+          if (existingIdx >= 0) {
+            if (localBest.points > entries[existingIdx].points) {
+              entries[existingIdx] = { ...entries[existingIdx], points: localBest.points, raw: localBest.raw, rawFormatted: localBest.rawFormatted };
+            }
+          } else {
+            entries.push({
+              rank: entries.length + 1,
+              userId: localBest.userId,
+              username: localBest.username,
+              points: localBest.points,
+              raw: localBest.raw,
+              rawFormatted: localBest.rawFormatted,
+            });
+          }
+          entries.sort((a, b) => b.points - a.points);
+          entries.splice(limitCount);
+          entries.forEach((e, i) => { e.rank = i + 1; });
+        }
+      }
       onUpdate({
         scope,
         period,
         bucket,
         generatedAt: new Date().toISOString(),
-        entries: mapSnapshotEntries(snap.docs, game),
+        entries,
       });
     },
     (error) => {
@@ -613,6 +906,20 @@ export async function getRank(scope: string, period: TimePeriod) {
   }
 
   if (!mySnap.exists()) {
+    if (NEW_GAME_IDS.has(scope)) {
+      const localBest = readLocalNewScores().bests[`${user.uid}__${scope}__${period}__${bucket}`];
+      if (localBest) {
+        return {
+          ranked: true,
+          rank: 1,
+          points: localBest.points,
+          totalRanked: 1,
+          raw: localBest.raw,
+          rawFormatted: localBest.rawFormatted,
+          localOnly: true,
+        };
+      }
+    }
     return { ranked: false };
   }
 
@@ -636,6 +943,7 @@ export async function getRank(scope: string, period: TimePeriod) {
     totalRanked: number;
     raw?: number;
     rawFormatted?: string;
+    localOnly?: boolean;
   } = {
     ranked: true,
     rank,
@@ -668,19 +976,33 @@ export async function getHistory(limitCount = 15, gameFilter?: string) {
     .map((d) => {
       const data = d.data();
       const ts = data.createdAt instanceof Timestamp ? data.createdAt.toDate().toISOString() : new Date().toISOString();
+      const gameId = String(data.game);
+      const raw = Number(data.raw);
+      const gDef = CLIENT_GAMES[gameId];
       return {
         userId: String(data.userId),
         username: String(data.username),
-        game: String(data.game),
-        raw: Number(data.raw),
+        game: gameId,
+        raw,
+        rawFormatted: gDef ? gDef.formatRaw(raw) : String(raw),
         points: Number(data.points),
         timestamp: ts,
       };
     })
     .filter((item) => !gameFilter || item.game === gameFilter);
 
-  items.sort((a, b) => (a.timestamp < b.timestamp ? 1 : a.timestamp > b.timestamp ? -1 : 0));
-  return items.slice(0, limitCount);
+  const localItems = readLocalNewScores()
+    .history.filter((item) => item.userId === user.uid && (!gameFilter || item.game === gameFilter))
+    .map((item) => {
+      const gDef = CLIENT_GAMES[item.game];
+      return {
+        ...item,
+        rawFormatted: gDef ? gDef.formatRaw(item.raw) : String(item.raw),
+      };
+    });
+  const combined = items.concat(localItems);
+  combined.sort((a, b) => (a.timestamp < b.timestamp ? 1 : a.timestamp > b.timestamp ? -1 : 0));
+  return combined.slice(0, limitCount);
 }
 
 export async function getReportsHistory(limitCount = 10) {
