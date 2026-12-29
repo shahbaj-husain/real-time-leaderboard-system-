@@ -142,7 +142,7 @@
       playTone(320, 0.12, 'triangle', 0.05, 220);
       setTimeout(() => playTone(210, 0.22, 'triangle', 0.05, 140), 90);
     },
-    // Authentic Ludo King style synthesized sound effects
+    // Original tabletop-inspired synthesized sound effects
     ludoDiceRoll: () => {
       const ctx = getAudio();
       if (!ctx) return;
@@ -168,6 +168,7 @@
           gain.connect(ctx.destination);
           src.start(now + t);
         });
+        setTimeout(() => playTone(590, 0.055, 'triangle', 0.026, 390), 490);
       } catch { /* ignore */ }
     },
     ludoHop: () => {
@@ -194,27 +195,24 @@
       });
     },
     ludoHammer: () => {
-      // Whoosh -> heavy mallet SLAM -> cartoon springy bonk
+      // Short swing, warm impact, and a bright metal tick.
       const ctx = getAudio();
       if (!ctx) return;
       try {
         const now = ctx.currentTime;
-        // 1. Swing whoosh
-        playTone(420, 0.16, 'sine', 0.04, 140);
-        // 2. Impact thud
+        playTone(340, 0.19, 'sine', 0.028, 115);
         const osc = ctx.createOscillator();
         const g = ctx.createGain();
         osc.type = 'triangle';
-        osc.frequency.setValueAtTime(165, now + 0.02);
-        osc.frequency.exponentialRampToValueAtTime(38, now + 0.22);
-        g.gain.setValueAtTime(0.28, now + 0.02);
-        g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+        osc.frequency.setValueAtTime(145, now + 0.18);
+        osc.frequency.exponentialRampToValueAtTime(42, now + 0.43);
+        g.gain.setValueAtTime(0.25, now + 0.18);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.47);
         osc.connect(g);
         g.connect(ctx.destination);
-        osc.start(now + 0.02);
-        osc.stop(now + 0.28);
-        // 3. Sharp crunch/crack noise burst
-        const len = Math.floor(ctx.sampleRate * 0.14);
+        osc.start(now + 0.18);
+        osc.stop(now + 0.48);
+        const len = Math.floor(ctx.sampleRate * 0.1);
         const buf = ctx.createBuffer(1, len, ctx.sampleRate);
         const ch = buf.getChannelData(0);
         for (let i = 0; i < len; i += 1) ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 1.8);
@@ -222,16 +220,15 @@
         src.buffer = buf;
         const filt = ctx.createBiquadFilter();
         filt.type = 'lowpass';
-        filt.frequency.value = 1800;
+        filt.frequency.value = 2200;
         const ng = ctx.createGain();
-        ng.gain.setValueAtTime(0.24, now + 0.02);
-        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+        ng.gain.setValueAtTime(0.16, now + 0.18);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.31);
         src.connect(filt);
         filt.connect(ng);
         ng.connect(ctx.destination);
-        src.start(now + 0.02);
-        // 4. Descending cartoon knockout whistle
-        setTimeout(() => playTone(620, 0.2, 'sawtooth', 0.045, 160), 110);
+        src.start(now + 0.18);
+        setTimeout(() => playTone(870, 0.07, 'triangle', 0.022, 510), 215);
       } catch { /* ignore */ }
     },
     ludoWin: () => {
@@ -2856,6 +2853,7 @@
     let turnSubEl = null;
     let sixPipsEl = null;
     let tokenEls = new Map(); // `${color}-${i}` -> button
+    let hammerFxSeq = 0;
 
     function cellCenterPct(r, c) {
       return { x: ((c + 0.5) / 15) * 100, y: ((r + 0.5) / 15) * 100 };
@@ -2883,41 +2881,62 @@
     }
 
     function renderDiceFace(btn, val) {
-      const pips = DICE_PIPS[val] || DICE_PIPS[6];
-      let html = '';
-      for (let i = 0; i < 9; i += 1) {
-        if (pips.includes(i)) {
-          html += `<span class="dice-pip${val === 1 ? ' is-red' : ''}"></span>`;
-        } else {
-          html += '<span></span>';
-        }
+      const faces = [
+        { value: 1, name: 'front' },
+        { value: 2, name: 'right' },
+        { value: 3, name: 'top' },
+        { value: 4, name: 'bottom' },
+        { value: 5, name: 'left' },
+        { value: 6, name: 'back' },
+      ];
+      if (!btn.querySelector('.dice-cube')) {
+        btn.innerHTML = `<span class="dice-cube" aria-hidden="true">${faces.map(({ value, name }) => {
+          const pips = DICE_PIPS[value];
+          return `<span class="dice-face face-${name}">${Array.from({ length: 9 }, (_, i) =>
+            `<i class="${pips.includes(i) ? 'dice-pip' : ''}"></i>`
+          ).join('')}</span>`;
+        }).join('')}</span>`;
       }
-      btn.innerHTML = html;
+      const orientations = {
+        1: [0, 0], 2: [0, -90], 3: [90, 0],
+        4: [-90, 0], 5: [0, 90], 6: [0, 180],
+      };
+      const [x, y] = orientations[val] || orientations[6];
+      btn.style.setProperty('--dice-x', `${x}deg`);
+      btn.style.setProperty('--dice-y', `${y}deg`);
       btn.setAttribute('aria-label', `Dice showing ${val}. Tap to roll.`);
     }
 
-    // Isolated hammer hit animation helper — swap this with hammer_hit_animation asset later if uploaded!
     function playHammerHit(pctX, pctY) {
       if (!fxLayer || !boardWrap) return;
       const fx = document.createElement('div');
+      const fxId = `ludoHammer${++hammerFxSeq}`;
       fx.className = 'hammer-fx';
-      fx.style.left = `${pctX}%`;
-      fx.style.top = `${pctY}%`;
+      fx.style.left = `${100 - pctX}%`;
+      fx.style.top = `${100 - pctY}%`;
       fx.innerHTML = `
         <div class="hammer-ring"></div>
-        <div class="hammer-pow">POW!</div>
+        <div class="hammer-flash"></div>
+        <div class="hammer-sparks" aria-hidden="true">
+          <i style="--dx:-20px;--dy:-15px"></i><i style="--dx:18px;--dy:-18px"></i>
+          <i style="--dx:27px;--dy:5px"></i><i style="--dx:-25px;--dy:8px"></i>
+          <i style="--dx:4px;--dy:-27px"></i><i style="--dx:8px;--dy:20px"></i>
+        </div>
         <svg class="hammer-svg" viewBox="0 0 100 100" aria-hidden="true">
-          <rect x="64" y="34" width="12" height="58" rx="5" fill="#92400e" stroke="#451a03" stroke-width="3" transform="rotate(-8 70 63)"/>
-          <rect x="24" y="14" width="58" height="28" rx="6" fill="#475569" stroke="#0f172a" stroke-width="3.5"/>
-          <rect x="18" y="10" width="14" height="36" rx="4" fill="#f5a524" stroke="#451a03" stroke-width="3"/>
-          <rect x="74" y="10" width="14" height="36" rx="4" fill="#f5a524" stroke="#451a03" stroke-width="3"/>
-          <rect x="30" y="18" width="42" height="6" rx="3" fill="rgba(255,255,255,0.4)"/>
+          <defs>
+            <linearGradient id="${fxId}Metal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f8fbff"/><stop offset=".35" stop-color="#9bacbb"/><stop offset=".68" stop-color="#526577"/><stop offset="1" stop-color="#d9e4ed"/></linearGradient>
+            <linearGradient id="${fxId}Wood" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#70401e"/><stop offset=".45" stop-color="#c48a4e"/><stop offset="1" stop-color="#613617"/></linearGradient>
+          </defs>
+          <path d="M62 37 76 43 59 92Q56 98 51 95l-5-2q-4-2-2-7z" fill="url(#${fxId}Wood)" stroke="#402311" stroke-width="3"/>
+          <path d="M17 17q0-5 6-5h55q7 0 7 7v15q0 6-7 6H23q-6 0-6-6z" fill="url(#${fxId}Metal)" stroke="#334155" stroke-width="3"/>
+          <path d="M17 18q-3 2-3 7v7q0 7 7 8h9V13h-7q-4 0-6 5zm61-5h-8v27h10q5-1 5-7V20q0-7-7-7z" fill="#75899b" stroke="#334155" stroke-width="2.5"/>
+          <path d="M29 17h39" stroke="#fff" stroke-opacity=".72" stroke-width="3" stroke-linecap="round"/>
         </svg>`;
       fxLayer.appendChild(fx);
       boardWrap.classList.remove('is-hit-shake');
       void boardWrap.offsetWidth;
       boardWrap.classList.add('is-hit-shake');
-      setTimeout(() => fx.remove(), 820);
+      setTimeout(() => fx.remove(), 620);
     }
 
     function renderSetup() {
@@ -3181,34 +3200,51 @@
             ${isOnlineMatch ? '<button type="button" class="ghost-btn ludo-head-invite" id="ludoHeadInvite">Copy Link</button>' : ''}
           </div>
           <div class="ludo-players-bar" id="ludoPlayersBar">
-            ${['red','green','yellow','blue'].map((c) => {
-              const p = players.find((pl) => pl.color === c);
-              return `
-                <div class="ludo-p-badge${p ? '' : ' is-off'}" data-color="${c}" style="--pc:${COLOR_CFG[c].hex}">
-                  <span class="ludo-p-dot"></span>
-                  <span class="ludo-p-name">${p ? escapeHtml(p.name) : COLOR_CFG[c].name}</span>
-                  <span class="ludo-p-home" data-home="${c}">${p ? '0/4' : ''}</span>
-                </div>`;
-            }).join('')}
-          </div>
+            <div class="ludo-player-row is-top">
+              ${['blue','red'].map((c) => {
+                const p = players.find((pl) => pl.color === c);
+                const initials = p ? p.name.replace(/\s*\(You\)$/, '').trim().slice(0, 1).toUpperCase() : c.slice(0, 1).toUpperCase();
+                const seatStatus = p ? (p.name.endsWith('(You)') ? 'YOU' : (isOnlineMatch ? 'LIVE' : 'READY')) : 'OPEN SEAT';
+                return `
+                  <div class="ludo-p-badge${p ? '' : ' is-off'}" data-color="${c}" style="--pc:${COLOR_CFG[c].hex}">
+                    <div class="ludo-p-topline"><span class="ludo-p-label">${COLOR_CFG[c].name}</span><span class="ludo-p-status">${seatStatus}</span></div>
+                    <div class="ludo-p-main"><span class="ludo-p-avatar">${escapeHtml(initials)}</span><span class="ludo-p-name">${p ? escapeHtml(p.name) : 'Waiting for player'}</span><span class="ludo-p-home" data-home="${c}">${p ? '0/4' : '—'}</span></div>
+                  </div>`;
+              }).join('')}
+            </div>
           <div class="ludo-board-wrap" id="ludoBoardWrap">
-            <div class="ludo-grid">${buildBoardCellsHtml()}</div>
-            <div class="ludo-yard y-green"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
-            <div class="ludo-yard y-yellow"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
-            <div class="ludo-yard y-red"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
-            <div class="ludo-yard y-blue"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
-            <div class="ludo-center" aria-hidden="true">
-              <svg viewBox="0 0 100 100">
-                <polygon points="0,0 50,50 0,100" fill="#2e9e44"/>
-                <polygon points="0,0 100,0 50,50" fill="#eab308"/>
-                <polygon points="100,0 100,100 50,50" fill="#1e88e5"/>
-                <polygon points="0,100 100,100 50,50" fill="#e53935"/>
-                <circle cx="50" cy="50" r="10" fill="#fcfaf4" stroke="#1f2937" stroke-width="2"/>
-                <text x="50" y="54" text-anchor="middle" font-size="10" font-weight="800" fill="#1f2937">★</text>
-              </svg>
+            <div class="ludo-board-art">
+              <div class="ludo-grid">${buildBoardCellsHtml()}</div>
+              <div class="ludo-yard y-green"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
+              <div class="ludo-yard y-yellow"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
+              <div class="ludo-yard y-red"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
+              <div class="ludo-yard y-blue"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
+              <div class="ludo-center" aria-hidden="true">
+                <svg viewBox="0 0 100 100">
+                  <polygon points="0,0 50,50 0,100" fill="#2e9e44"/>
+                  <polygon points="0,0 100,0 50,50" fill="#eab308"/>
+                  <polygon points="100,0 100,100 50,50" fill="#1e88e5"/>
+                  <polygon points="0,100 100,100 50,50" fill="#e53935"/>
+                  <circle cx="50" cy="50" r="10" fill="#fcfaf4" stroke="#1f2937" stroke-width="2"/>
+                  <text x="50" y="54" text-anchor="middle" font-size="10" font-weight="800" fill="#1f2937">★</text>
+                </svg>
+              </div>
             </div>
             <div class="ludo-tokens-layer" id="ludoTokensLayer"></div>
             <div class="ludo-fx-layer" id="ludoFxLayer"></div>
+          </div>
+            <div class="ludo-player-row is-bottom">
+              ${['yellow','green'].map((c) => {
+                const p = players.find((pl) => pl.color === c);
+                const initials = p ? p.name.replace(/\s*\(You\)$/, '').trim().slice(0, 1).toUpperCase() : c.slice(0, 1).toUpperCase();
+                const seatStatus = p ? (p.name.endsWith('(You)') ? 'YOU' : (isOnlineMatch ? 'LIVE' : 'READY')) : 'OPEN SEAT';
+                return `
+                  <div class="ludo-p-badge${p ? '' : ' is-off'}" data-color="${c}" style="--pc:${COLOR_CFG[c].hex}">
+                    <div class="ludo-p-topline"><span class="ludo-p-label">${COLOR_CFG[c].name}</span><span class="ludo-p-status">${seatStatus}</span></div>
+                    <div class="ludo-p-main"><span class="ludo-p-avatar">${escapeHtml(initials)}</span><span class="ludo-p-name">${p ? escapeHtml(p.name) : 'Waiting for player'}</span><span class="ludo-p-home" data-home="${c}">${p ? '0/4' : '—'}</span></div>
+                  </div>`;
+              }).join('')}
+            </div>
           </div>
           <div class="ludo-dock">
             <div class="ludo-status-col">
@@ -3337,11 +3373,8 @@
       if (lm.kind === 'roll' || lm.kind === 'forfeit' || lm.kind === 'pass') {
         diceBtn.classList.add('is-rolling');
         sfx.ludoDiceRoll();
-        for (let i = 0; i < 4; i += 1) {
-          renderDiceFace(diceBtn, 1 + Math.floor(Math.random() * 6));
-          await wait(55);
-          if (destroyed) return;
-        }
+        await wait(620);
+        if (destroyed) return;
         diceBtn.classList.remove('is-rolling');
         renderDiceFace(diceBtn, lm.diceVal);
         if (lm.diceVal === 6) sfx.ludoSix();
@@ -3374,14 +3407,14 @@
           } else if (lm.captured && lm.captured.length > 0) {
             const pos = cellCenterPct(TRACK[lm.captured[0].trackIdx][0], TRACK[lm.captured[0].trackIdx][1]);
             playHammerHit(pos.x, pos.y);
-            await wait(300);
-            if (destroyed) return;
             sfx.ludoHammer();
+            await wait(220);
+            if (destroyed) return;
             lm.captured.forEach((cap) => {
               const vel = tokenEls.get(`${cap.color}-${cap.idx}`);
               if (vel) vel.classList.add('is-smashed');
             });
-            await wait(280);
+            await wait(200);
             if (destroyed) return;
             lm.captured.forEach((cap) => {
               const vel = tokenEls.get(`${cap.color}-${cap.idx}`);
@@ -3442,11 +3475,8 @@
       sfx.ludoDiceRoll();
       updateOnlineHud('Rolling...');
 
-      for (let i = 0; i < 6; i += 1) {
-        renderDiceFace(diceBtn, 1 + Math.floor(Math.random() * 6));
-        await wait(65);
-        if (destroyed) return;
-      }
+      await wait(650);
+      if (destroyed) return;
 
       const roll = 1 + Math.floor(Math.random() * 6);
       diceVal = roll;
@@ -3817,11 +3847,8 @@
       sfx.ludoDiceRoll();
       updateHud('Rolling...');
 
-      for (let i = 0; i < 6; i += 1) {
-        renderDiceFace(diceBtn, 1 + Math.floor(Math.random() * 6));
-        await wait(68);
-        if (destroyed) return;
-      }
+      await wait(650);
+      if (destroyed) return;
 
       diceVal = 1 + Math.floor(Math.random() * 6);
       diceBtn.classList.remove('is-rolling');
@@ -3979,15 +4006,14 @@
             const pos = cellCenterPct(tr, tc);
             updateHud(`${player.name} smashed ${victims[0].player.name}!`);
             playHammerHit(pos.x, pos.y);
-            // Sync sound right as the hammer slams down (~330ms into animation)
-            await wait(310);
-            if (destroyed) return;
             sfx.ludoHammer();
+            await wait(220);
+            if (destroyed) return;
             victims.forEach((v) => {
               const vel = tokenEls.get(`${v.player.color}-${v.idx}`);
               if (vel) vel.classList.add('is-smashed');
             });
-            await wait(290);
+            await wait(200);
             if (destroyed) return;
             victims.forEach((v) => {
               v.player.tokens[v.idx] = -1;
