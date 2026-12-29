@@ -127,6 +127,16 @@ export const GAMES: Record<string, GameDefinition> = {
     toPoints: (score) => Math.min(5000, Math.round(score * 2)),
     formatRaw: (score) => `${Math.round(score)} pts`,
   },
+  ludo_king: {
+    id: 'ludo_king',
+    label: 'Ludo King',
+    unit: 'match pts',
+    rawIsBetterWhen: 'higher',
+    minScore: 0,
+    maxScore: 500,
+    toPoints: (score) => Math.min(5000, Math.round(score * 3)),
+    formatRaw: (score) => `${Math.round(score)} pts`,
+  },
 };
 
 export function listGames(): GameDefinition[] {

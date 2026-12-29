@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Realtime Arena — Skill Leaderboard</title>
-<meta name="description" content="Real-time 12-game brain &amp; reflex leaderboard with live Cloud rankings, personal stats, and persistent Google Sign-In." />
+<meta name="description" content="Real-time 13-game brain, reflex &amp; board leaderboard with live Cloud rankings, personal stats, and persistent Google Sign-In." />
 <meta name="theme-color" content="#0b0c0e" />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -24,7 +24,7 @@
           </svg>
         </span>
         <span class="brand-name">Realtime Arena</span>
-        <span class="brand-pill">12 Games</span>
+        <span class="brand-pill">13 Games</span>
       </div>
 
       <div class="topbar-actions">
@@ -76,7 +76,7 @@
           <p class="auth-sub">Keep your session signed in on this device and sync best scores across every game in real time.</p>
           <ul class="auth-perks">
             <li><span class="perk-dot"></span>Persistent Google Sign-In across reloads</li>
-            <li><span class="perk-dot"></span>12 varied reflex, mind &amp; arcade games</li>
+            <li><span class="perk-dot"></span>13 varied reflex, mind, arcade &amp; board games</li>
             <li><span class="perk-dot"></span>Live global rankings &amp; archived reports</li>
           </ul>
           <button id="googleSignInBtn" class="google-btn" type="button">
@@ -115,17 +115,17 @@
       <div class="hero-strip">
         <div class="hero-copy">
           <h1>Arena Games</h1>
-          <p class="lede">Twelve sharp, non-repetitive challenges built to test reflex, memory, perception, and speed. Your global rank adds up your best in every game.</p>
+          <p class="lede">Thirteen sharp challenges built to test reflex, memory, perception, speed, and classic Ludo King strategy.</p>
         </div>
         <div id="playSummary" class="hero-stat" hidden>
           <div class="hero-stat-label">Mastery progress</div>
-          <div class="hero-stat-val"><strong id="playRankedCount">0</strong><span class="of"> / 12 games</span></div>
+          <div class="hero-stat-val"><strong id="playRankedCount">0</strong><span class="of"> / 13 games</span></div>
           <div class="progress-track"><div class="progress-fill" id="playProgressFill" style="width: 0%"></div></div>
         </div>
       </div>
 
       <div class="filter-bar" id="categoryFilters" role="tablist" aria-label="Filter games by category">
-        <button class="filter-chip is-active" data-cat="all" type="button">All <span class="chip-count">12</span></button>
+        <button class="filter-chip is-active" data-cat="all" type="button">All <span class="chip-count">13</span></button>
         <button class="filter-chip" data-cat="reflex" type="button">Reflex</button>
         <button class="filter-chip" data-cat="mind" type="button">Mind</button>
         <button class="filter-chip" data-cat="precision" type="button">Precision</button>

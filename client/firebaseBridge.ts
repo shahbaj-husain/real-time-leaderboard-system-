@@ -203,9 +203,19 @@ export const CLIENT_GAMES: Record<string, ClientGameDef> = {
     toPoints: (score) => Math.min(5000, Math.round(score * 2)),
     formatRaw: (score) => `${Math.round(score)} pts`,
   },
+  ludo_king: {
+    id: 'ludo_king',
+    label: 'Ludo King',
+    unit: 'match pts',
+    rawIsBetterWhen: 'higher',
+    minScore: 0,
+    maxScore: 500,
+    toPoints: (score) => Math.min(5000, Math.round(score * 3)),
+    formatRaw: (score) => `${Math.round(score)} pts`,
+  },
 };
 
-const NEW_GAME_IDS = new Set(['chroma_spot', 'word_dash', 'vector_snake']);
+const NEW_GAME_IDS = new Set(['chroma_spot', 'word_dash', 'vector_snake', 'ludo_king']);
 const PROFILE_CACHE_KEY = 'rta_fb_profile_v1';
 const LOCAL_SCORES_KEY = 'rta_local_new_scores_v1';
 

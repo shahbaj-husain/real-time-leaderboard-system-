@@ -33,7 +33,8 @@
             "dodge_arena",
             "chroma_spot",
             "word_dash",
-            "vector_snake"
+            "vector_snake",
+            "ludo_king"
           ]
         },
         "raw": { "type": "number" },
@@ -63,7 +64,8 @@
             "dodge_arena",
             "chroma_spot",
             "word_dash",
-            "vector_snake"
+            "vector_snake",
+            "ludo_king"
           ]
         },
         "period": { "type": "string", "enum": ["daily", "weekly", "monthly", "alltime"] },

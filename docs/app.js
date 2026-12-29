@@ -141,6 +141,103 @@
       playTone(320, 0.12, 'triangle', 0.05, 220);
       setTimeout(() => playTone(210, 0.22, 'triangle', 0.05, 140), 90);
     },
+    // Authentic Ludo King style synthesized sound effects
+    ludoDiceRoll: () => {
+      const ctx = getAudio();
+      if (!ctx) return;
+      try {
+        const now = ctx.currentTime;
+        const hits = [0, 0.065, 0.125, 0.185, 0.255, 0.33, 0.41];
+        hits.forEach((t, idx) => {
+          const bufLen = Math.floor(ctx.sampleRate * 0.028);
+          const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+          const data = buf.getChannelData(0);
+          for (let i = 0; i < bufLen; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / bufLen);
+          const src = ctx.createBufferSource();
+          src.buffer = buf;
+          const filt = ctx.createBiquadFilter();
+          filt.type = 'bandpass';
+          filt.frequency.value = 1100 + (idx % 3) * 320 + Math.random() * 250;
+          filt.Q.value = 2.6;
+          const gain = ctx.createGain();
+          gain.gain.setValueAtTime(0.16 - idx * 0.012, now + t);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + t + 0.032);
+          src.connect(filt);
+          filt.connect(gain);
+          gain.connect(ctx.destination);
+          src.start(now + t);
+        });
+      } catch { /* ignore */ }
+    },
+    ludoHop: () => {
+      // Crisp bubbly woody step pop matching Ludo King goti movement
+      playTone(430, 0.055, 'sine', 0.095, 760);
+      setTimeout(() => playTone(280, 0.035, 'triangle', 0.04, 180), 18);
+    },
+    ludoOut: () => {
+      playTone(440, 0.07, 'triangle', 0.08, 660);
+      setTimeout(() => playTone(660, 0.11, 'sine', 0.09, 880), 55);
+    },
+    ludoSix: () => {
+      playTone(523.25, 0.09, 'triangle', 0.08);
+      setTimeout(() => playTone(659.25, 0.09, 'triangle', 0.08), 75);
+      setTimeout(() => playTone(783.99, 0.16, 'sine', 0.095), 150);
+    },
+    ludoSafe: () => {
+      playTone(783.99, 0.14, 'sine', 0.07, 1046.5);
+      setTimeout(() => playTone(1046.5, 0.18, 'sine', 0.05), 80);
+    },
+    ludoHome: () => {
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+        setTimeout(() => playTone(f, i === 3 ? 0.28 : 0.11, 'triangle', 0.09), i * 70);
+      });
+    },
+    ludoHammer: () => {
+      // Whoosh -> heavy mallet SLAM -> cartoon springy bonk
+      const ctx = getAudio();
+      if (!ctx) return;
+      try {
+        const now = ctx.currentTime;
+        // 1. Swing whoosh
+        playTone(420, 0.16, 'sine', 0.04, 140);
+        // 2. Impact thud
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(165, now + 0.02);
+        osc.frequency.exponentialRampToValueAtTime(38, now + 0.22);
+        g.gain.setValueAtTime(0.28, now + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now + 0.02);
+        osc.stop(now + 0.28);
+        // 3. Sharp crunch/crack noise burst
+        const len = Math.floor(ctx.sampleRate * 0.14);
+        const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const ch = buf.getChannelData(0);
+        for (let i = 0; i < len; i += 1) ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 1.8);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const filt = ctx.createBiquadFilter();
+        filt.type = 'lowpass';
+        filt.frequency.value = 1800;
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.24, now + 0.02);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+        src.connect(filt);
+        filt.connect(ng);
+        ng.connect(ctx.destination);
+        src.start(now + 0.02);
+        // 4. Descending cartoon knockout whistle
+        setTimeout(() => playTone(620, 0.2, 'sawtooth', 0.045, 160), 110);
+      } catch { /* ignore */ }
+    },
+    ludoWin: () => {
+      [523.25, 659.25, 783.99, 659.25, 1046.5].forEach((f, i) => {
+        setTimeout(() => playTone(f, i === 4 ? 0.42 : 0.12, 'triangle', 0.095), i * 105);
+      });
+    },
   };
 
   function syncSoundUI() {
@@ -236,6 +333,12 @@
       toPoints: (score) => Math.min(5000, Math.round(score * 2)),
       formatRaw: (score) => `${Math.round(score)} pts`,
     },
+    ludo_king: {
+      id: 'ludo_king', label: 'Ludo King', unit: 'match pts', rawIsBetterWhen: 'higher',
+      minScore: 0, maxScore: 500,
+      toPoints: (score) => Math.min(5000, Math.round(score * 3)),
+      formatRaw: (score) => `${Math.round(score)} pts`,
+    },
   };
 
   function pad2(n) { return String(n).padStart(2, '0'); }
@@ -276,9 +379,9 @@
     }
     const db = { users: [], sets: {}, rawScores: {}, history: [], reports: [] };
     const rivals = [
-      { username: 'aria', scores: { reaction_time: 205, click_speed: 48, quick_math: 21, aim_trainer: 24, memory_sequence: 7, typing_sprint: 74, stroop_rush: 28, number_rush: 14200, dodge_arena: 340, chroma_spot: 19, word_dash: 11, vector_snake: 280 } },
-      { username: 'kael', scores: { reaction_time: 230, click_speed: 42, quick_math: 18, aim_trainer: 21, memory_sequence: 6, typing_sprint: 66, stroop_rush: 24, number_rush: 17100, dodge_arena: 275, chroma_spot: 15, word_dash: 9, vector_snake: 220 } },
-      { username: 'mira', scores: { reaction_time: 258, click_speed: 37, quick_math: 15, aim_trainer: 18, memory_sequence: 5, typing_sprint: 58, stroop_rush: 19, number_rush: 21400, dodge_arena: 210, chroma_spot: 12, word_dash: 7, vector_snake: 170 } },
+      { username: 'aria', scores: { reaction_time: 205, click_speed: 48, quick_math: 21, aim_trainer: 24, memory_sequence: 7, typing_sprint: 74, stroop_rush: 28, number_rush: 14200, dodge_arena: 340, chroma_spot: 19, word_dash: 11, vector_snake: 280, ludo_king: 380 } },
+      { username: 'kael', scores: { reaction_time: 230, click_speed: 42, quick_math: 18, aim_trainer: 21, memory_sequence: 6, typing_sprint: 66, stroop_rush: 24, number_rush: 17100, dodge_arena: 275, chroma_spot: 15, word_dash: 9, vector_snake: 220, ludo_king: 315 } },
+      { username: 'mira', scores: { reaction_time: 258, click_speed: 37, quick_math: 15, aim_trainer: 18, memory_sequence: 5, typing_sprint: 58, stroop_rush: 19, number_rush: 21400, dodge_arena: 210, chroma_spot: 12, word_dash: 7, vector_snake: 170, ludo_king: 260 } },
     ];
     for (const r of rivals) {
       const uid = makeStaticId();
@@ -740,6 +843,7 @@
     chroma_spot: renderChromaSpotGame,
     word_dash: renderWordDashGame,
     vector_snake: renderVectorSnakeGame,
+    ludo_king: renderLudoKingGame,
   };
 
   function openGameModal(gameId) {
@@ -747,6 +851,8 @@
     state.modalSession += 1;
     const session = state.modalSession;
     document.body.classList.add('modal-open');
+    const card = $('.modal-card');
+    if (card) card.classList.toggle('is-ludo', gameId === 'ludo_king');
     $('#gameModal').hidden = false;
     const renderer = GAME_RENDERERS[gameId];
     activeCleanup = renderer ? renderer($('#gameModalBody'), session) || null : null;
@@ -756,6 +862,8 @@
     state.modalSession += 1;
     if (activeCleanup) { activeCleanup(); activeCleanup = null; }
     document.body.classList.remove('modal-open');
+    const card = $('.modal-card');
+    if (card) card.classList.remove('is-ludo');
     $('#gameModal').hidden = true;
     $('#gameModalBody').innerHTML = '';
   }
@@ -2599,6 +2707,711 @@
     };
   }
 
+  // ---------- NEW GAME 13: Ludo King (Offline Mode + Hammer Hit Animation) ----------
+  function renderLudoKingGame(container, session) {
+    // Classic 15x15 Ludo King outer track (52 squares clockwise starting at Red's entry (13,6))
+    const TRACK = [
+      [13,6],[12,6],[11,6],[10,6],[9,6],
+      [8,5],[8,4],[8,3],[8,2],[8,1],[8,0],
+      [7,0],[6,0],
+      [6,1],[6,2],[6,3],[6,4],[6,5],
+      [5,6],[4,6],[3,6],[2,6],[1,6],[0,6],
+      [0,7],[0,8],
+      [1,8],[2,8],[3,8],[4,8],[5,8],
+      [6,9],[6,10],[6,11],[6,12],[6,13],[6,14],
+      [7,14],[8,14],
+      [8,13],[8,12],[8,11],[8,10],[8,9],
+      [9,8],[10,8],[11,8],[12,8],[13,8],[14,8],
+      [14,7],[14,6],
+    ];
+
+    const SAFE_TRACK = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
+    const STAR_TRACK = new Set([8, 21, 34, 47]);
+
+    const COLOR_CFG = {
+      red: {
+        id: 'red', name: 'Red', hex: '#e53935', start: 0,
+        homeStretch: [[13,7],[12,7],[11,7],[10,7],[9,7]],
+        goal: [7.95, 7],
+        yard: [[10.75, 1.75],[10.75, 3.25],[12.25, 1.75],[12.25, 3.25]],
+        arrow: [14, 7, '▲'],
+      },
+      green: {
+        id: 'green', name: 'Green', hex: '#2e9e44', start: 13,
+        homeStretch: [[7,1],[7,2],[7,3],[7,4],[7,5]],
+        goal: [7, 6.05],
+        yard: [[1.75, 1.75],[1.75, 3.25],[3.25, 1.75],[3.25, 3.25]],
+        arrow: [7, 0, '▶'],
+      },
+      yellow: {
+        id: 'yellow', name: 'Yellow', hex: '#eab308', start: 26,
+        homeStretch: [[1,7],[2,7],[3,7],[4,7],[5,7]],
+        goal: [6.05, 7],
+        yard: [[1.75, 10.75],[1.75, 12.25],[3.25, 10.75],[3.25, 12.25]],
+        arrow: [0, 7, '▼'],
+      },
+      blue: {
+        id: 'blue', name: 'Blue', hex: '#1e88e5', start: 39,
+        homeStretch: [[7,13],[7,12],[7,11],[7,10],[7,9]],
+        goal: [7, 7.95],
+        yard: [[10.75, 10.75],[10.75, 12.25],[12.25, 10.75],[12.25, 12.25]],
+        arrow: [7, 14, '◀'],
+      },
+    };
+
+    const DICE_PIPS = {
+      1: [4],
+      2: [0, 8],
+      3: [0, 4, 8],
+      4: [0, 2, 6, 8],
+      5: [0, 2, 4, 6, 8],
+      6: [0, 2, 3, 5, 6, 8],
+    };
+
+    const timers = [];
+    let destroyed = false;
+    function wait(ms) {
+      return new Promise((resolve) => {
+        const id = setTimeout(() => {
+          if (!destroyed) resolve();
+        }, ms);
+        timers.push(id);
+      });
+    }
+
+    // Setup preferences
+    let playerCount = 4;
+    let mode = 'bot'; // 'bot' | 'local'
+
+    // Match state
+    let activeColors = ['red', 'green', 'yellow', 'blue'];
+    let players = [];
+    let turnIdx = 0;
+    let diceVal = 6;
+    let phase = 'setup'; // setup | roll | rolling | pick | moving | over
+    let consecutiveSixes = 0;
+    let finishedOrder = [];
+    let stats = { captures: 0, homes: 0, turns: 0 };
+
+    // DOM refs created on match start
+    let boardWrap = null;
+    let tokensLayer = null;
+    let fxLayer = null;
+    let diceBtn = null;
+    let turnTitleEl = null;
+    let turnSubEl = null;
+    let sixPipsEl = null;
+    let tokenEls = new Map(); // `${color}-${i}` -> button
+
+    function cellCenterPct(r, c) {
+      return { x: ((c + 0.5) / 15) * 100, y: ((r + 0.5) / 15) * 100 };
+    }
+
+    function getTrackIndex(color, step) {
+      return (COLOR_CFG[color].start + step) % 52;
+    }
+
+    function getTokenCoord(color, tokenIdx, step) {
+      const cfg = COLOR_CFG[color];
+      if (step === -1) return cellCenterPct(cfg.yard[tokenIdx][0], cfg.yard[tokenIdx][1]);
+      if (step >= 0 && step <= 50) {
+        const [r, c] = TRACK[getTrackIndex(color, step)];
+        return cellCenterPct(r, c);
+      }
+      if (step >= 51 && step <= 55) {
+        const [r, c] = cfg.homeStretch[step - 51];
+        return cellCenterPct(r, c);
+      }
+      // Inside home triangle (slight spread per token)
+      const [gr, gc] = cfg.goal;
+      const spread = [[-0.24, -0.2], [0.24, -0.2], [-0.24, 0.2], [0.24, 0.2]][tokenIdx];
+      return cellCenterPct(gr + spread[0], gc + spread[1]);
+    }
+
+    function renderDiceFace(btn, val) {
+      const pips = DICE_PIPS[val] || DICE_PIPS[6];
+      let html = '';
+      for (let i = 0; i < 9; i += 1) {
+        if (pips.includes(i)) {
+          html += `<span class="dice-pip${val === 1 ? ' is-red' : ''}"></span>`;
+        } else {
+          html += '<span></span>';
+        }
+      }
+      btn.innerHTML = html;
+      btn.setAttribute('aria-label', `Dice showing ${val}. Tap to roll.`);
+    }
+
+    // Isolated hammer hit animation helper — swap this with hammer_hit_animation asset later if uploaded!
+    function playHammerHit(pctX, pctY) {
+      if (!fxLayer || !boardWrap) return;
+      const fx = document.createElement('div');
+      fx.className = 'hammer-fx';
+      fx.style.left = `${pctX}%`;
+      fx.style.top = `${pctY}%`;
+      fx.innerHTML = `
+        <div class="hammer-ring"></div>
+        <div class="hammer-pow">POW!</div>
+        <svg class="hammer-svg" viewBox="0 0 100 100" aria-hidden="true">
+          <rect x="64" y="34" width="12" height="58" rx="5" fill="#92400e" stroke="#451a03" stroke-width="3" transform="rotate(-8 70 63)"/>
+          <rect x="24" y="14" width="58" height="28" rx="6" fill="#475569" stroke="#0f172a" stroke-width="3.5"/>
+          <rect x="18" y="10" width="14" height="36" rx="4" fill="#f5a524" stroke="#451a03" stroke-width="3"/>
+          <rect x="74" y="10" width="14" height="36" rx="4" fill="#f5a524" stroke="#451a03" stroke-width="3"/>
+          <rect x="30" y="18" width="42" height="6" rx="3" fill="rgba(255,255,255,0.4)"/>
+        </svg>`;
+      fxLayer.appendChild(fx);
+      boardWrap.classList.remove('is-hit-shake');
+      void boardWrap.offsetWidth;
+      boardWrap.classList.add('is-hit-shake');
+      setTimeout(() => fx.remove(), 820);
+    }
+
+    function renderSetup() {
+      phase = 'setup';
+      container.innerHTML = `
+        <div class="ludo-setup">
+          <div class="ludo-setup-emblem" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="32" height="32" fill="#fff">
+              <path d="M5 18h14l1.5-9.5-5 3.5L12 5.5 8.5 12l-5-3.5L5 18zm1 2h12a1 1 0 0 0 0-2H6a1 1 0 0 0 0 2z"/>
+            </svg>
+          </div>
+          <div>
+            <h3>Ludo King</h3>
+            <p>Classic offline board with authentic dice &amp; goti sounds plus a hammer-hit capture animation.</p>
+          </div>
+          <div class="ludo-opt-group">
+            <span class="ludo-opt-label">Players</span>
+            <div class="ludo-seg" id="ludoPlayerCount">
+              <button type="button" data-n="2" class="${playerCount === 2 ? 'is-active' : ''}">2P</button>
+              <button type="button" data-n="3" class="${playerCount === 3 ? 'is-active' : ''}">3P</button>
+              <button type="button" data-n="4" class="${playerCount === 4 ? 'is-active' : ''}">4P</button>
+            </div>
+          </div>
+          <div class="ludo-opt-group">
+            <span class="ludo-opt-label">Offline Mode</span>
+            <div class="ludo-seg cols-2" id="ludoMode">
+              <button type="button" data-m="bot" class="${mode === 'bot' ? 'is-active' : ''}">Vs Computer</button>
+              <button type="button" data-m="local" class="${mode === 'local' ? 'is-active' : ''}">Pass &amp; Play</button>
+            </div>
+          </div>
+          <button type="button" class="primary ludo-start-btn" id="ludoStartBtn">Play Ludo King</button>
+        </div>`;
+
+      container.querySelectorAll('#ludoPlayerCount button').forEach((b) => {
+        b.addEventListener('click', () => {
+          playerCount = Number(b.dataset.n);
+          container.querySelectorAll('#ludoPlayerCount button').forEach((x) => x.classList.toggle('is-active', x === b));
+          sfx.tap();
+        });
+      });
+      container.querySelectorAll('#ludoMode button').forEach((b) => {
+        b.addEventListener('click', () => {
+          mode = b.dataset.m;
+          container.querySelectorAll('#ludoMode button').forEach((x) => x.classList.toggle('is-active', x === b));
+          sfx.tap();
+        });
+      });
+      container.querySelector('#ludoStartBtn').addEventListener('click', () => {
+        sfx.ludoSix();
+        startMatch();
+      });
+    }
+
+    function buildBoardCellsHtml() {
+      const cells = [];
+      for (let r = 0; r < 15; r += 1) {
+        for (let c = 0; c < 15; c += 1) {
+          let cls = 'ludo-cell';
+          let text = '';
+          // Colored home stretches
+          if (c === 7 && r >= 9 && r <= 13) cls += ' c-red';
+          else if (r === 7 && c >= 1 && c <= 5) cls += ' c-green';
+          else if (c === 7 && r >= 1 && r <= 5) cls += ' c-yellow';
+          else if (r === 7 && c >= 9 && c <= 13) cls += ' c-blue';
+
+          // Start squares (colored + star)
+          for (const key of Object.keys(COLOR_CFG)) {
+            const cfg = COLOR_CFG[key];
+            const [sr, sc] = TRACK[cfg.start];
+            if (r === sr && c === sc) cls += ` c-${key} c-star`;
+            if (r === cfg.arrow[0] && c === cfg.arrow[1]) {
+              cls += ` c-${key} c-arrow`;
+              text = cfg.arrow[2];
+            }
+          }
+          // Star safe squares
+          for (const si of STAR_TRACK) {
+            const [sr, sc] = TRACK[si];
+            if (r === sr && c === sc) cls += ' c-star';
+          }
+          cells.push(`<div class="${cls}">${text}</div>`);
+        }
+      }
+      return cells.join('');
+    }
+
+    function startMatch() {
+      activeColors = playerCount === 2 ? ['red', 'yellow'] : playerCount === 3 ? ['red', 'green', 'yellow'] : ['red', 'green', 'yellow', 'blue'];
+      players = activeColors.map((color, idx) => ({
+        color,
+        name: mode === 'bot'
+          ? (idx === 0 ? 'You' : `${COLOR_CFG[color].name} Bot`)
+          : `P${idx + 1} ${COLOR_CFG[color].name}`,
+        isBot: mode === 'bot' && idx > 0,
+        tokens: [-1, -1, -1, -1],
+      }));
+      turnIdx = 0;
+      diceVal = 6;
+      consecutiveSixes = 0;
+      finishedOrder = [];
+      stats = { captures: 0, homes: 0, turns: 0 };
+      tokenEls.clear();
+
+      container.innerHTML = `
+        <div class="ludo-shell">
+          <div class="ludo-head">
+            <h3>Ludo King <span class="ludo-mode-pill">${mode === 'bot' ? 'Vs AI' : 'Pass & Play'}</span></h3>
+          </div>
+          <div class="ludo-players-bar" id="ludoPlayersBar">
+            ${['red','green','yellow','blue'].map((c) => {
+              const p = players.find((pl) => pl.color === c);
+              return `
+                <div class="ludo-p-badge${p ? '' : ' is-off'}" data-color="${c}" style="--pc:${COLOR_CFG[c].hex}">
+                  <span class="ludo-p-dot"></span>
+                  <span class="ludo-p-name">${p ? escapeHtml(p.name) : COLOR_CFG[c].name}</span>
+                  <span class="ludo-p-home" data-home="${c}">${p ? '0/4' : ''}</span>
+                </div>`;
+            }).join('')}
+          </div>
+          <div class="ludo-board-wrap" id="ludoBoardWrap">
+            <div class="ludo-grid">${buildBoardCellsHtml()}</div>
+            <div class="ludo-yard y-green"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
+            <div class="ludo-yard y-yellow"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
+            <div class="ludo-yard y-red"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
+            <div class="ludo-yard y-blue"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
+            <div class="ludo-center" aria-hidden="true">
+              <svg viewBox="0 0 100 100">
+                <polygon points="0,0 50,50 0,100" fill="#2e9e44"/>
+                <polygon points="0,0 100,0 50,50" fill="#eab308"/>
+                <polygon points="100,0 100,100 50,50" fill="#1e88e5"/>
+                <polygon points="0,100 100,100 50,50" fill="#e53935"/>
+                <circle cx="50" cy="50" r="10" fill="#fcfaf4" stroke="#1f2937" stroke-width="2"/>
+                <text x="50" y="54" text-anchor="middle" font-size="10" font-weight="800" fill="#1f2937">★</text>
+              </svg>
+            </div>
+            <div class="ludo-tokens-layer" id="ludoTokensLayer"></div>
+            <div class="ludo-fx-layer" id="ludoFxLayer"></div>
+          </div>
+          <div class="ludo-dock">
+            <div class="ludo-status-col">
+              <div class="ludo-turn-title">
+                <span id="ludoTurnTitle">Your turn</span>
+                <span class="ludo-six-pips" id="ludoSixPips" title="Consecutive 6s (3 forfeits turn)">
+                  <span class="ludo-six-pip"></span><span class="ludo-six-pip"></span><span class="ludo-six-pip"></span>
+                </span>
+              </div>
+              <div class="ludo-turn-sub" id="ludoTurnSub">Tap the dice to roll</div>
+            </div>
+            <button type="button" class="ludo-dice-btn" id="ludoDiceBtn"></button>
+            <div class="ludo-dock-actions">
+              <button type="button" class="ghost-btn" id="ludoNewBtn">Setup</button>
+              <button type="button" class="ghost-btn" id="ludoRestartBtn">Restart</button>
+            </div>
+          </div>
+        </div>`;
+
+      boardWrap = container.querySelector('#ludoBoardWrap');
+      tokensLayer = container.querySelector('#ludoTokensLayer');
+      fxLayer = container.querySelector('#ludoFxLayer');
+      diceBtn = container.querySelector('#ludoDiceBtn');
+      turnTitleEl = container.querySelector('#ludoTurnTitle');
+      turnSubEl = container.querySelector('#ludoTurnSub');
+      sixPipsEl = container.querySelector('#ludoSixPips');
+
+      // Create all token buttons
+      players.forEach((p) => {
+        p.tokens.forEach((_s, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `ludo-token t-${p.color}`;
+          btn.setAttribute('aria-label', `${p.name} token ${idx + 1}`);
+          btn.innerHTML = '<span class="ludo-token-disc"></span>';
+          btn.addEventListener('click', () => onTokenClick(p.color, idx));
+          tokensLayer.appendChild(btn);
+          tokenEls.set(`${p.color}-${idx}`, btn);
+        });
+      });
+
+      diceBtn.addEventListener('click', () => {
+        if (phase === 'roll' && !currentPlayer().isBot) {
+          void handleRoll();
+        }
+      });
+      container.querySelector('#ludoRestartBtn').addEventListener('click', () => {
+        sfx.tap();
+        startMatch();
+      });
+      container.querySelector('#ludoNewBtn').addEventListener('click', () => {
+        sfx.tap();
+        renderSetup();
+      });
+
+      renderDiceFace(diceBtn, 6);
+      updateTokenPositions();
+      beginTurn();
+    }
+
+    function currentPlayer() {
+      return players[turnIdx];
+    }
+
+    function updateHud(subText) {
+      const cur = currentPlayer();
+      players.forEach((p) => {
+        const badge = container.querySelector(`.ludo-p-badge[data-color="${p.color}"]`);
+        if (badge) badge.classList.toggle('is-turn', p.color === cur.color && phase !== 'over');
+        const homeEl = container.querySelector(`[data-home="${p.color}"]`);
+        if (homeEl) homeEl.textContent = `${p.tokens.filter((s) => s === 56).length}/4`;
+      });
+      if (diceBtn) {
+        diceBtn.style.setProperty('--dc', COLOR_CFG[cur.color].hex);
+        diceBtn.disabled = phase !== 'roll' || cur.isBot;
+        diceBtn.classList.toggle('is-ready', phase === 'roll' && !cur.isBot);
+      }
+      if (turnTitleEl) turnTitleEl.textContent = `${cur.name}'s turn`;
+      if (turnSubEl && subText !== undefined) turnSubEl.textContent = subText;
+      if (sixPipsEl) {
+        sixPipsEl.querySelectorAll('.ludo-six-pip').forEach((pip, i) => {
+          pip.classList.toggle('is-on', i < consecutiveSixes);
+        });
+      }
+    }
+
+    function updateTokenPositions(movableIndices = []) {
+      const cur = currentPlayer();
+      // Group tokens sharing the same track/home square so stacked gotis fan neatly
+      const groups = new Map();
+      players.forEach((p) => {
+        p.tokens.forEach((step, idx) => {
+          if (step === -1 || step === 56) return;
+          const key = step <= 50 ? `T${getTrackIndex(p.color, step)}` : `H${p.color}${step}`;
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push({ color: p.color, idx });
+        });
+      });
+
+      players.forEach((p) => {
+        p.tokens.forEach((step, idx) => {
+          const el = tokenEls.get(`${p.color}-${idx}`);
+          if (!el) return;
+          const base = getTokenCoord(p.color, idx, step);
+          let ox = 0;
+          let oy = 0;
+          let scale = 1;
+          if (step >= 0 && step <= 55) {
+            const key = step <= 50 ? `T${getTrackIndex(p.color, step)}` : `H${p.color}${step}`;
+            const grp = groups.get(key) || [];
+            if (grp.length > 1) {
+              const pos = grp.findIndex((g) => g.color === p.color && g.idx === idx);
+              const angle = (pos / grp.length) * Math.PI * 2;
+              const rad = grp.length === 2 ? 1.45 : 1.75;
+              ox = Math.cos(angle) * rad;
+              oy = Math.sin(angle) * rad;
+              scale = grp.length === 2 ? 0.84 : 0.76;
+            }
+          }
+          el.style.left = `${base.x + ox}%`;
+          el.style.top = `${base.y + oy}%`;
+          el.style.transform = `translate(-50%, -50%) scale(${scale})`;
+          el.classList.toggle('is-home', step === 56);
+          const isMovable = phase === 'pick' && p.color === cur.color && !cur.isBot && movableIndices.includes(idx);
+          el.classList.toggle('is-movable', isMovable);
+        });
+      });
+    }
+
+    function getLegalMoves(player, roll) {
+      const legal = [];
+      player.tokens.forEach((step, idx) => {
+        if (step === -1 && roll === 6) legal.push(idx);
+        else if (step >= 0 && step + roll <= 56) legal.push(idx);
+      });
+      return legal;
+    }
+
+    function beginTurn() {
+      if (destroyed || phase === 'over') return;
+      const cur = currentPlayer();
+      if (finishedOrder.includes(cur.color)) {
+        advanceTurn();
+        return;
+      }
+      phase = 'roll';
+      updateTokenPositions();
+      updateHud(cur.isBot ? 'Bot is rolling...' : 'Tap the dice to roll');
+      if (cur.isBot) {
+        void wait(520).then(() => {
+          if (!destroyed && phase === 'roll') void handleRoll();
+        });
+      }
+    }
+
+    function advanceTurn() {
+      consecutiveSixes = 0;
+      let tries = 0;
+      do {
+        turnIdx = (turnIdx + 1) % players.length;
+        tries += 1;
+      } while (finishedOrder.includes(currentPlayer().color) && tries <= players.length);
+      beginTurn();
+    }
+
+    async function handleRoll() {
+      if (phase !== 'roll' || destroyed) return;
+      const cur = currentPlayer();
+      phase = 'rolling';
+      if (cur.color === 'red') stats.turns += 1;
+      diceBtn.disabled = true;
+      diceBtn.classList.remove('is-ready');
+      diceBtn.classList.add('is-rolling');
+      sfx.ludoDiceRoll();
+      updateHud('Rolling...');
+
+      for (let i = 0; i < 6; i += 1) {
+        renderDiceFace(diceBtn, 1 + Math.floor(Math.random() * 6));
+        await wait(68);
+        if (destroyed) return;
+      }
+
+      diceVal = 1 + Math.floor(Math.random() * 6);
+      diceBtn.classList.remove('is-rolling');
+      renderDiceFace(diceBtn, diceVal);
+
+      if (diceVal === 6) {
+        consecutiveSixes += 1;
+        sfx.ludoSix();
+        if (consecutiveSixes >= 3) {
+          updateHud('Three 6s in a row — turn forfeited!');
+          await wait(850);
+          if (destroyed) return;
+          advanceTurn();
+          return;
+        }
+      } else {
+        consecutiveSixes = 0;
+      }
+
+      const legal = getLegalMoves(cur, diceVal);
+      if (legal.length === 0) {
+        updateHud(`Rolled ${diceVal} — no legal moves`);
+        await wait(680);
+        if (destroyed) return;
+        if (diceVal === 6) beginTurn();
+        else advanceTurn();
+        return;
+      }
+
+      phase = 'pick';
+      updateTokenPositions(legal);
+
+      if (cur.isBot) {
+        updateHud(`Bot rolled ${diceVal}...`);
+        await wait(380);
+        if (destroyed) return;
+        const pick = chooseBotMove(cur, legal, diceVal);
+        void executeMove(cur, pick, diceVal);
+        return;
+      }
+
+      if (legal.length === 1) {
+        updateHud(`Rolled ${diceVal} — auto-moving`);
+        await wait(240);
+        if (destroyed) return;
+        void executeMove(cur, legal[0], diceVal);
+        return;
+      }
+
+      updateHud(`Rolled ${diceVal} — tap a glowing token`);
+    }
+
+    function chooseBotMove(player, legal, roll) {
+      let bestIdx = legal[0];
+      let bestScore = -999;
+      for (const idx of legal) {
+        const step = player.tokens[idx];
+        let s = 0;
+        if (step === -1 && roll === 6) s += 85;
+        else {
+          const next = step + roll;
+          if (next === 56) s += 160;
+          else if (next <= 50) {
+            const globalIdx = getTrackIndex(player.color, next);
+            const canCapture = players.some(
+              (op) => op.color !== player.color && !SAFE_TRACK.has(globalIdx) &&
+                op.tokens.some((os) => os >= 0 && os <= 50 && getTrackIndex(op.color, os) === globalIdx)
+            );
+            if (canCapture) s += 200;
+            if (SAFE_TRACK.has(globalIdx)) s += 55;
+            s += next * 0.6;
+          } else {
+            s += 75 + next * 0.5;
+          }
+        }
+        if (s > bestScore) { bestScore = s; bestIdx = idx; }
+      }
+      return bestIdx;
+    }
+
+    function onTokenClick(color, idx) {
+      if (phase !== 'pick' || destroyed) return;
+      const cur = currentPlayer();
+      if (cur.color !== color || cur.isBot) return;
+      const legal = getLegalMoves(cur, diceVal);
+      if (!legal.includes(idx)) return;
+      void executeMove(cur, idx, diceVal);
+    }
+
+    async function executeMove(player, idx, roll) {
+      phase = 'moving';
+      updateTokenPositions();
+      const el = tokenEls.get(`${player.color}-${idx}`);
+      const startStep = player.tokens[idx];
+      let bonusTurn = roll === 6;
+
+      if (startStep === -1) {
+        player.tokens[idx] = 0;
+        sfx.ludoOut();
+        if (el) { el.classList.add('is-hop'); }
+        updateTokenPositions();
+        await wait(240);
+        if (el) el.classList.remove('is-hop');
+        if (destroyed) return;
+      } else {
+        for (let s = 1; s <= roll; s += 1) {
+          player.tokens[idx] = startStep + s;
+          if (el) el.classList.add('is-hop');
+          updateTokenPositions();
+          sfx.ludoHop();
+          await wait(140);
+          if (el) el.classList.remove('is-hop');
+          if (destroyed) return;
+          await wait(35);
+          if (destroyed) return;
+        }
+      }
+
+      const finalStep = player.tokens[idx];
+
+      // Check home completion
+      if (finalStep === 56) {
+        bonusTurn = true;
+        sfx.ludoHome();
+        if (player.color === 'red') stats.homes += 1;
+        updateHud(`${player.name} brought a token HOME!`);
+        await wait(360);
+        if (destroyed) return;
+      } else if (finalStep >= 0 && finalStep <= 50) {
+        const globalIdx = getTrackIndex(player.color, finalStep);
+        if (SAFE_TRACK.has(globalIdx)) {
+          sfx.ludoSafe();
+        } else {
+          // Check capture on non-safe tile
+          const victims = [];
+          players.forEach((op) => {
+            if (op.color === player.color) return;
+            op.tokens.forEach((os, oIdx) => {
+              if (os >= 0 && os <= 50 && getTrackIndex(op.color, os) === globalIdx) {
+                victims.push({ player: op, idx: oIdx });
+              }
+            });
+          });
+          if (victims.length > 0) {
+            bonusTurn = true;
+            if (player.color === 'red') stats.captures += victims.length;
+            const [tr, tc] = TRACK[globalIdx];
+            const pos = cellCenterPct(tr, tc);
+            updateHud(`${player.name} smashed ${victims[0].player.name}!`);
+            playHammerHit(pos.x, pos.y);
+            // Sync sound right as the hammer slams down (~330ms into animation)
+            await wait(310);
+            if (destroyed) return;
+            sfx.ludoHammer();
+            victims.forEach((v) => {
+              const vel = tokenEls.get(`${v.player.color}-${v.idx}`);
+              if (vel) vel.classList.add('is-smashed');
+            });
+            await wait(290);
+            if (destroyed) return;
+            victims.forEach((v) => {
+              v.player.tokens[v.idx] = -1;
+              const vel = tokenEls.get(`${v.player.color}-${v.idx}`);
+              if (vel) vel.classList.remove('is-smashed');
+            });
+            updateTokenPositions();
+            await wait(180);
+            if (destroyed) return;
+          }
+        }
+      }
+
+      // Check win condition
+      if (player.tokens.every((s) => s === 56) && !finishedOrder.includes(player.color)) {
+        finishedOrder.push(player.color);
+        if (finishedOrder.length === 1) {
+          phase = 'over';
+          sfx.ludoWin();
+          updateHud(`${player.name} wins the match!`);
+          await wait(700);
+          if (destroyed) return;
+          showVictory(player);
+          return;
+        }
+      }
+
+      if (bonusTurn) {
+        updateHud(`${player.name} earned a bonus roll!`);
+        await wait(260);
+        if (destroyed) return;
+        beginTurn();
+      } else {
+        advanceTurn();
+      }
+    }
+
+    function showVictory(winner) {
+      const p1 = players[0];
+      const p1Won = winner.color === p1.color;
+      const p1Homes = p1.tokens.filter((s) => s === 56).length;
+      const rawScore = Math.min(500, Math.max(0, (p1Won ? 250 : 60) + p1Homes * 40 + stats.captures * 35));
+      const subtitle = `${p1Homes}/4 home · ${stats.captures} hammer hit${stats.captures === 1 ? '' : 's'}`;
+
+      container.innerHTML = `
+        <div class="result-block">
+          <div class="result-kicker">Ludo King Match Complete</div>
+          <div class="headline">${escapeHtml(winner.name)} Won!</div>
+          <p class="result-sub">${escapeHtml(subtitle)} · ${rawScore} match pts</p>
+          <div class="result-actions">
+            <button class="primary" id="ludoSaveScore" type="button">Save to Leaderboard</button>
+            <button class="ghost-btn" id="ludoReplay" type="button">Play Again</button>
+          </div>
+        </div>`;
+
+      container.querySelector('#ludoSaveScore').addEventListener('click', () => {
+        void finishGame('ludo_king', rawScore, `${rawScore} pts`, session, winner.name + ' won');
+      });
+      container.querySelector('#ludoReplay').addEventListener('click', () => {
+        sfx.tap();
+        renderSetup();
+      });
+    }
+
+    renderSetup();
+    return () => {
+      destroyed = true;
+      timers.forEach(clearTimeout);
+    };
+  }
+
   // ---------- Play Tab: Icons, Metadata & Grid ----------
   const ICONS = {
     reaction_time: '<path d="M13 2L3 14h8l-1 8 10-12h-8l1-8z"/>',
@@ -2613,6 +3426,7 @@
     chroma_spot: '<path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>',
     word_dash: '<polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/>',
     vector_snake: '<path d="M4 17h6a2 2 0 0 0 2-2V9a2 2 0 0 1 2-2h5"/><circle cx="19" cy="7" r="1.6" fill="currentColor"/>',
+    ludo_king: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.3" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1.3" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.3" fill="currentColor"/>',
   };
 
   const GAME_META = {
@@ -2626,8 +3440,9 @@
     number_rush:     { label: '1-to-25 Grid',      cat: 'precision', duration: 'Speedrun', blurb: 'Scan and tap 1 through 25 in strict order as fast as possible.' },
     dodge_arena:     { label: 'Orbital Dodge',     cat: 'arcade',    duration: 'Endless',  blurb: 'Dodge telegraphed hazards, dodge fast darts, and scoop gold orbs.' },
     chroma_spot:     { label: 'Chroma Spot',       cat: 'mind',      duration: '30s',      blurb: 'Spot the single subtly shifted shade across endless color palettes.', isNew: true },
-    word_dash:       { cat: 'mind', label: 'Word Dash',              duration: '45s',      blurb: 'Unscramble 88 fresh themed words via tap or keyboard before time ends.', isNew: true },
+    word_dash:       { label: 'Word Dash',         cat: 'mind',      duration: '45s',      blurb: 'Unscramble 88 fresh themed words via tap or keyboard before time ends.', isNew: true },
     vector_snake:    { label: 'Vector Snake',      cat: 'arcade',    duration: 'Endless',  blurb: 'Classic crisp arcade Snake with golden bonus orbs & swipe controls.', isNew: true },
+    ludo_king:       { label: 'Ludo King',         cat: 'arcade',    duration: 'Offline',  blurb: 'Classic Ludo King vs Bots or Pass & Play with hammer-hit captures & dice audio.', isNew: true },
   };
 
   async function ensureGamesLoaded() {
@@ -2774,7 +3589,7 @@
     if (select.options.length > 0) return;
     const optGlobal = document.createElement('option');
     optGlobal.value = 'global';
-    optGlobal.textContent = 'Global (all 12 games)';
+    optGlobal.textContent = 'Global (all 13 games)';
     select.appendChild(optGlobal);
     for (const game of games) {
       const opt = document.createElement('option');

@@ -53,7 +53,8 @@ service cloud.firestore {
         'dodge_arena',
         'chroma_spot',
         'word_dash',
-        'vector_snake'
+        'vector_snake',
+        'ludo_king'
       ];
     }
 
