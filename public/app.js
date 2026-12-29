@@ -17,6 +17,7 @@
     firebaseMode: false,
     staticMode: false,
     modalSession: 0,
+    pendingLudoCode: null,
     rankCache: new Map(), // key -> { ts, data }
   };
 
@@ -2781,7 +2782,60 @@
 
     // Setup preferences
     let playerCount = 4;
-    let mode = 'bot'; // 'bot' | 'local'
+    let mode = 'bot'; // 'bot' | 'local' | 'online'
+
+    // Online room state
+    let roomUnsub = null;
+    let onlineRoom = null;
+    let onlineCode = '';
+    let onlineBoardReady = false;
+    let lastSeenSeq = 0;
+    let onlineBusy = false;
+    let onlineError = '';
+    let onlineAnimating = false;
+
+    function stopRoomSub() {
+      if (roomUnsub) {
+        roomUnsub();
+        roomUnsub = null;
+      }
+      onlineRoom = null;
+      onlineCode = '';
+      onlineBoardReady = false;
+      lastSeenSeq = 0;
+      onlineAnimating = false;
+    }
+
+    function inviteUrlFor(code) {
+      return `${location.origin}${location.pathname}?ludo=${encodeURIComponent(code)}`;
+    }
+
+    async function copyInviteLink(code) {
+      const url = inviteUrlFor(code);
+      try {
+        await navigator.clipboard.writeText(url);
+        toast(`Invite link copied (${code})`, 'success');
+      } catch {
+        prompt('Copy invite link:', url);
+      }
+    }
+
+    async function shareInviteLink(code) {
+      const url = inviteUrlFor(code);
+      if (navigator.share) {
+        try {
+          await navigator.share({
+            title: 'Play Ludo King with me!',
+            text: `Join my Ludo King room (${code}) on Realtime Arena:`,
+            url,
+          });
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+      }
+      await copyInviteLink(code);
+    }
 
     // Match state
     let activeColors = ['red', 'green', 'yellow', 'blue'];
@@ -2867,7 +2921,27 @@
     }
 
     function renderSetup() {
+      stopRoomSub();
       phase = 'setup';
+      const canOnline = state.firebaseMode && window.RealtimeFirebase && isLoggedIn();
+      const onlinePanelHtml = mode === 'online' ? `
+        <div class="ludo-online-box">
+          ${canOnline ? `
+            <button type="button" class="primary" id="ludoCreateRoomBtn" ${onlineBusy ? 'disabled' : ''}>
+              ${onlineBusy ? 'Creating room...' : `Create ${playerCount}P Room`}
+            </button>
+            <div class="ludo-online-divider">or join with code</div>
+            <form id="ludoJoinForm" class="ludo-join-row">
+              <input id="ludoCodeInput" class="ludo-code-input" maxlength="6" placeholder="ABC123" autocomplete="off" aria-label="Room code" />
+              <button type="submit" class="ghost-btn" ${onlineBusy ? 'disabled' : ''}>Join</button>
+            </form>
+          ` : `
+            <p class="ludo-turn-sub" style="white-space:normal;text-align:center;">Sign in with Google to create or join real-time online Ludo rooms.</p>
+          `}
+          ${onlineError ? `<p class="ludo-online-err">${escapeHtml(onlineError)}</p>` : ''}
+        </div>` : `
+        <button type="button" class="primary ludo-start-btn" id="ludoStartBtn">Play Ludo King</button>`;
+
       container.innerHTML = `
         <div class="ludo-setup">
           <div class="ludo-setup-emblem" aria-hidden="true">
@@ -2877,7 +2951,7 @@
           </div>
           <div>
             <h3>Ludo King</h3>
-            <p>Classic offline board with authentic dice &amp; goti sounds plus a hammer-hit capture animation.</p>
+            <p>Play offline vs bots, pass &amp; play, or invite friends live by link.</p>
           </div>
           <div class="ludo-opt-group">
             <span class="ludo-opt-label">Players</span>
@@ -2888,33 +2962,684 @@
             </div>
           </div>
           <div class="ludo-opt-group">
-            <span class="ludo-opt-label">Offline Mode</span>
-            <div class="ludo-seg cols-2" id="ludoMode">
-              <button type="button" data-m="bot" class="${mode === 'bot' ? 'is-active' : ''}">Vs Computer</button>
+            <span class="ludo-opt-label">Mode</span>
+            <div class="ludo-seg" id="ludoMode">
+              <button type="button" data-m="bot" class="${mode === 'bot' ? 'is-active' : ''}">Vs Bot</button>
               <button type="button" data-m="local" class="${mode === 'local' ? 'is-active' : ''}">Pass &amp; Play</button>
+              <button type="button" data-m="online" class="${mode === 'online' ? 'is-active' : ''}">Online</button>
             </div>
           </div>
-          <button type="button" class="primary ludo-start-btn" id="ludoStartBtn">Play Ludo King</button>
+          ${onlinePanelHtml}
         </div>`;
 
       container.querySelectorAll('#ludoPlayerCount button').forEach((b) => {
         b.addEventListener('click', () => {
           playerCount = Number(b.dataset.n);
-          container.querySelectorAll('#ludoPlayerCount button').forEach((x) => x.classList.toggle('is-active', x === b));
           sfx.tap();
+          if (mode === 'online') renderSetup();
+          else container.querySelectorAll('#ludoPlayerCount button').forEach((x) => x.classList.toggle('is-active', x === b));
         });
       });
       container.querySelectorAll('#ludoMode button').forEach((b) => {
         b.addEventListener('click', () => {
           mode = b.dataset.m;
-          container.querySelectorAll('#ludoMode button').forEach((x) => x.classList.toggle('is-active', x === b));
+          onlineError = '';
           sfx.tap();
+          renderSetup();
         });
       });
-      container.querySelector('#ludoStartBtn').addEventListener('click', () => {
-        sfx.ludoSix();
-        startMatch();
+
+      const startBtn = container.querySelector('#ludoStartBtn');
+      if (startBtn) {
+        startBtn.addEventListener('click', () => {
+          sfx.ludoSix();
+          startMatch();
+        });
+      }
+
+      const createBtn = container.querySelector('#ludoCreateRoomBtn');
+      if (createBtn) {
+        createBtn.addEventListener('click', async () => {
+          onlineError = '';
+          onlineBusy = true;
+          renderSetup();
+          try {
+            const room = await window.RealtimeFirebase.createLudoRoom(playerCount);
+            onlineBusy = false;
+            sfx.ludoSix();
+            enterOnlineRoom(room);
+          } catch (err) {
+            onlineBusy = false;
+            onlineError = err && err.message ? err.message : 'Could not create room.';
+            renderSetup();
+          }
+        });
+      }
+
+      const joinForm = container.querySelector('#ludoJoinForm');
+      if (joinForm) {
+        joinForm.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const val = String(container.querySelector('#ludoCodeInput').value || '').trim().toUpperCase();
+          if (!val) return;
+          await joinOnlineByCode(val);
+        });
+      }
+    }
+
+    async function joinOnlineByCode(rawCode) {
+      if (!state.firebaseMode || !window.RealtimeFirebase || !isLoggedIn()) {
+        mode = 'online';
+        onlineError = 'Sign in with Google first to join this room.';
+        renderSetup();
+        return;
+      }
+      mode = 'online';
+      onlineError = '';
+      onlineBusy = true;
+      renderSetup();
+      try {
+        const room = await window.RealtimeFirebase.joinLudoRoom(rawCode);
+        onlineBusy = false;
+        sfx.ludoOut();
+        enterOnlineRoom(room);
+      } catch (err) {
+        onlineBusy = false;
+        onlineError = err && err.message ? err.message : 'Could not join room.';
+        renderSetup();
+      }
+    }
+
+    function enterOnlineRoom(initialRoom) {
+      stopRoomSub();
+      onlineRoom = initialRoom;
+      onlineCode = initialRoom.code;
+      lastSeenSeq = initialRoom.state?.lastMove?.seq || 0;
+
+      if (initialRoom.status === 'waiting') renderOnlineLobby(initialRoom);
+      else mountOnlineBoard(initialRoom);
+
+      roomUnsub = window.RealtimeFirebase.subscribeLudoRoom(
+        onlineCode,
+        (nextRoom) => {
+          if (destroyed) return;
+          if (!nextRoom) {
+            onlineError = 'This room is no longer available.';
+            renderSetup();
+            return;
+          }
+          onlineRoom = nextRoom;
+          if (nextRoom.status === 'waiting') {
+            renderOnlineLobby(nextRoom);
+            return;
+          }
+          if (!onlineBoardReady) {
+            lastSeenSeq = nextRoom.state?.lastMove?.seq || 0;
+            mountOnlineBoard(nextRoom);
+            if (nextRoom.status === 'finished') {
+              const winP = players.find((p) => p.color === nextRoom.state.winnerColor);
+              if (winP) showVictory(winP);
+            }
+            return;
+          }
+          void syncOnlineUpdate(nextRoom);
+        },
+        (err) => {
+          if (destroyed) return;
+          onlineError = err.message || 'Connection lost.';
+          toast(onlineError, 'error');
+        }
+      );
+    }
+
+    function renderOnlineLobby(room) {
+      phase = 'setup';
+      onlineBoardReady = false;
+      const isHost = room.hostUid === state.uid;
+      const seatsHtml = Array.from({ length: room.maxPlayers }, (_, i) => {
+        const p = room.players[i];
+        if (p) {
+          const isYou = p.uid === state.uid;
+          const isPHost = p.uid === room.hostUid;
+          return `
+            <div class="ludo-seat-row">
+              <div class="ludo-seat-left">
+                <span class="ludo-p-dot" style="background:${COLOR_CFG[p.color].hex}"></span>
+                <span class="ludo-seat-name">${escapeHtml(p.name)}</span>
+              </div>
+              <div class="ludo-seat-tags">
+                ${isPHost ? '<span class="game-tag is-new">Host</span>' : ''}
+                ${isYou ? '<span class="game-tag">You</span>' : ''}
+              </div>
+            </div>`;
+        }
+        return `
+          <div class="ludo-seat-row is-empty">
+            <div class="ludo-seat-left">
+              <span class="ludo-p-dot" style="background:var(--surface-3)"></span>
+              <span>Waiting for friend...</span>
+            </div>
+          </div>`;
+      }).join('');
+
+      container.innerHTML = `
+        <div class="ludo-lobby">
+          <div class="ludo-head" style="width:100%;padding-right:4.5rem;">
+            <h3>Ludo King <span class="ludo-mode-pill">Lobby · ${room.players.length}/${room.maxPlayers}</span></h3>
+          </div>
+          <div class="ludo-room-code-card">
+            <span class="ludo-opt-label">Room Invite Code</span>
+            <div class="ludo-room-code-val">${escapeHtml(room.code)}</div>
+            <div class="ludo-invite-actions">
+              <button type="button" class="primary" id="ludoCopyInvite">Copy Invite Link</button>
+              <button type="button" class="ghost-btn" id="ludoShareInvite">Share</button>
+            </div>
+          </div>
+          <div class="ludo-seat-list">${seatsHtml}</div>
+          <div class="result-actions" style="margin-top:0.2rem;">
+            ${isHost
+              ? `<button type="button" class="primary" id="ludoHostStart" ${room.players.length < 2 ? 'disabled' : ''}>${room.players.length < 2 ? 'Need 2+ Players' : 'Start Match'}</button>`
+              : `<span class="hint">Waiting for host to start the match...</span>`}
+            <button type="button" class="ghost-btn" id="ludoLeaveLobby">Leave</button>
+          </div>
+          ${onlineError ? `<p class="ludo-online-err">${escapeHtml(onlineError)}</p>` : ''}
+        </div>`;
+
+      container.querySelector('#ludoCopyInvite').addEventListener('click', () => void copyInviteLink(room.code));
+      container.querySelector('#ludoShareInvite').addEventListener('click', () => void shareInviteLink(room.code));
+      container.querySelector('#ludoLeaveLobby').addEventListener('click', () => {
+        sfx.tap();
+        onlineError = '';
+        renderSetup();
       });
+      const hostStart = container.querySelector('#ludoHostStart');
+      if (hostStart) {
+        hostStart.addEventListener('click', async () => {
+          hostStart.disabled = true;
+          try {
+            await window.RealtimeFirebase.startLudoRoom(room.code);
+            sfx.ludoSix();
+          } catch (err) {
+            onlineError = err.message || 'Could not start match.';
+            renderOnlineLobby(room);
+          }
+        });
+      }
+    }
+
+    function myOnlineColor() {
+      if (!onlineRoom) return null;
+      const seat = onlineRoom.players.find((p) => p.uid === state.uid);
+      return seat ? seat.color : null;
+    }
+
+    function buildBoardDom(pillText, isOnlineMatch) {
+      container.innerHTML = `
+        <div class="ludo-shell">
+          <div class="ludo-head">
+            <h3>Ludo King <span class="ludo-mode-pill">${escapeHtml(pillText)}</span></h3>
+            ${isOnlineMatch ? '<button type="button" class="ghost-btn ludo-head-invite" id="ludoHeadInvite">Copy Link</button>' : ''}
+          </div>
+          <div class="ludo-players-bar" id="ludoPlayersBar">
+            ${['red','green','yellow','blue'].map((c) => {
+              const p = players.find((pl) => pl.color === c);
+              return `
+                <div class="ludo-p-badge${p ? '' : ' is-off'}" data-color="${c}" style="--pc:${COLOR_CFG[c].hex}">
+                  <span class="ludo-p-dot"></span>
+                  <span class="ludo-p-name">${p ? escapeHtml(p.name) : COLOR_CFG[c].name}</span>
+                  <span class="ludo-p-home" data-home="${c}">${p ? '0/4' : ''}</span>
+                </div>`;
+            }).join('')}
+          </div>
+          <div class="ludo-board-wrap" id="ludoBoardWrap">
+            <div class="ludo-grid">${buildBoardCellsHtml()}</div>
+            <div class="ludo-yard y-green"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
+            <div class="ludo-yard y-yellow"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
+            <div class="ludo-yard y-red"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
+            <div class="ludo-yard y-blue"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
+            <div class="ludo-center" aria-hidden="true">
+              <svg viewBox="0 0 100 100">
+                <polygon points="0,0 50,50 0,100" fill="#2e9e44"/>
+                <polygon points="0,0 100,0 50,50" fill="#eab308"/>
+                <polygon points="100,0 100,100 50,50" fill="#1e88e5"/>
+                <polygon points="0,100 100,100 50,50" fill="#e53935"/>
+                <circle cx="50" cy="50" r="10" fill="#fcfaf4" stroke="#1f2937" stroke-width="2"/>
+                <text x="50" y="54" text-anchor="middle" font-size="10" font-weight="800" fill="#1f2937">★</text>
+              </svg>
+            </div>
+            <div class="ludo-tokens-layer" id="ludoTokensLayer"></div>
+            <div class="ludo-fx-layer" id="ludoFxLayer"></div>
+          </div>
+          <div class="ludo-dock">
+            <div class="ludo-status-col">
+              <div class="ludo-turn-title">
+                <span id="ludoTurnTitle">Your turn</span>
+                <span class="ludo-six-pips" id="ludoSixPips" title="Consecutive 6s (3 forfeits turn)">
+                  <span class="ludo-six-pip"></span><span class="ludo-six-pip"></span><span class="ludo-six-pip"></span>
+                </span>
+              </div>
+              <div class="ludo-turn-sub" id="ludoTurnSub">Tap the dice to roll</div>
+            </div>
+            <button type="button" class="ludo-dice-btn" id="ludoDiceBtn"></button>
+            <div class="ludo-dock-actions">
+              <button type="button" class="ghost-btn" id="ludoNewBtn">${isOnlineMatch ? 'Leave' : 'Setup'}</button>
+              ${isOnlineMatch ? '' : '<button type="button" class="ghost-btn" id="ludoRestartBtn">Restart</button>'}
+            </div>
+          </div>
+        </div>`;
+
+      boardWrap = container.querySelector('#ludoBoardWrap');
+      tokensLayer = container.querySelector('#ludoTokensLayer');
+      fxLayer = container.querySelector('#ludoFxLayer');
+      diceBtn = container.querySelector('#ludoDiceBtn');
+      turnTitleEl = container.querySelector('#ludoTurnTitle');
+      turnSubEl = container.querySelector('#ludoTurnSub');
+      sixPipsEl = container.querySelector('#ludoSixPips');
+
+      players.forEach((p) => {
+        p.tokens.forEach((_s, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `ludo-token t-${p.color}`;
+          btn.setAttribute('aria-label', `${p.name} token ${idx + 1}`);
+          btn.innerHTML = '<span class="ludo-token-disc"></span>';
+          btn.addEventListener('click', () => onTokenClick(p.color, idx));
+          tokensLayer.appendChild(btn);
+          tokenEls.set(`${p.color}-${idx}`, btn);
+        });
+      });
+
+      diceBtn.addEventListener('click', () => {
+        if (isOnlineMatch) {
+          void handleOnlineRoll();
+        } else if (phase === 'roll' && !currentPlayer().isBot) {
+          void handleRoll();
+        }
+      });
+      const headInv = container.querySelector('#ludoHeadInvite');
+      if (headInv) headInv.addEventListener('click', () => void copyInviteLink(onlineCode));
+      const restartBtn = container.querySelector('#ludoRestartBtn');
+      if (restartBtn) restartBtn.addEventListener('click', () => { sfx.tap(); startMatch(); });
+      container.querySelector('#ludoNewBtn').addEventListener('click', () => { sfx.tap(); renderSetup(); });
+    }
+
+    function mountOnlineBoard(room) {
+      onlineBoardReady = true;
+      mode = 'online';
+      activeColors = room.playerOrder.slice();
+      players = room.players.map((p) => ({
+        uid: p.uid,
+        color: p.color,
+        name: p.uid === state.uid ? `${p.name} (You)` : p.name,
+        isBot: false,
+        tokens: (room.state.tokens[p.color] || [-1, -1, -1, -1]).slice(),
+      }));
+      turnIdx = room.state.turnIdx || 0;
+      diceVal = room.state.diceVal || 6;
+      consecutiveSixes = room.state.consecutiveSixes || 0;
+      finishedOrder = (room.state.finishedOrder || []).slice();
+      phase = room.status === 'finished' ? 'over' : (room.state.phase || 'roll');
+      stats = { captures: 0, homes: 0, turns: 0 };
+      tokenEls.clear();
+
+      buildBoardDom(`Online · ${room.code}`, true);
+      renderDiceFace(diceBtn, diceVal);
+      updateOnlineHud(room.state.lastMove?.text);
+      updateTokenPositions(phase === 'pick' && currentPlayer()?.color === myOnlineColor() ? getLegalMoves(currentPlayer(), diceVal) : []);
+    }
+
+    function updateOnlineHud(subText) {
+      const cur = currentPlayer();
+      if (!cur) return;
+      const myColor = myOnlineColor();
+      const isMyTurn = cur.color === myColor;
+      players.forEach((p) => {
+        const badge = container.querySelector(`.ludo-p-badge[data-color="${p.color}"]`);
+        if (badge) badge.classList.toggle('is-turn', p.color === cur.color && phase !== 'over');
+        const homeEl = container.querySelector(`[data-home="${p.color}"]`);
+        if (homeEl) homeEl.textContent = `${p.tokens.filter((s) => s === 56).length}/4`;
+      });
+      if (diceBtn) {
+        diceBtn.style.setProperty('--dc', COLOR_CFG[cur.color].hex);
+        diceBtn.disabled = phase !== 'roll' || !isMyTurn || onlineAnimating;
+        diceBtn.classList.toggle('is-ready', phase === 'roll' && isMyTurn && !onlineAnimating);
+      }
+      if (turnTitleEl) turnTitleEl.textContent = isMyTurn ? 'Your turn' : `${cur.name}'s turn`;
+      if (turnSubEl && subText !== undefined) turnSubEl.textContent = subText;
+      if (sixPipsEl) {
+        sixPipsEl.querySelectorAll('.ludo-six-pip').forEach((pip, i) => {
+          pip.classList.toggle('is-on', i < consecutiveSixes);
+        });
+      }
+    }
+
+    async function syncOnlineUpdate(room) {
+      const st = room.state;
+      const lm = st.lastMove;
+      const newSeq = lm ? lm.seq : 0;
+
+      if (newSeq <= lastSeenSeq) {
+        turnIdx = st.turnIdx;
+        diceVal = st.diceVal;
+        consecutiveSixes = st.consecutiveSixes;
+        finishedOrder = (st.finishedOrder || []).slice();
+        players.forEach((p) => { p.tokens = (st.tokens[p.color] || [-1,-1,-1,-1]).slice(); });
+        phase = room.status === 'finished' ? 'over' : st.phase;
+        renderDiceFace(diceBtn, diceVal);
+        updateOnlineHud(lm?.text);
+        updateTokenPositions(phase === 'pick' && currentPlayer()?.color === myOnlineColor() ? getLegalMoves(currentPlayer(), diceVal) : []);
+        return;
+      }
+
+      lastSeenSeq = newSeq;
+      onlineAnimating = true;
+
+      if (lm.kind === 'roll' || lm.kind === 'forfeit' || lm.kind === 'pass') {
+        diceBtn.classList.add('is-rolling');
+        sfx.ludoDiceRoll();
+        for (let i = 0; i < 4; i += 1) {
+          renderDiceFace(diceBtn, 1 + Math.floor(Math.random() * 6));
+          await wait(55);
+          if (destroyed) return;
+        }
+        diceBtn.classList.remove('is-rolling');
+        renderDiceFace(diceBtn, lm.diceVal);
+        if (lm.diceVal === 6) sfx.ludoSix();
+      } else if (lm.kind === 'move' && typeof lm.tokenIdx === 'number') {
+        const mover = players.find((p) => p.color === lm.color);
+        const el = tokenEls.get(`${lm.color}-${lm.tokenIdx}`);
+        if (mover) {
+          const from = lm.fromStep;
+          const to = lm.toStep;
+          if (from === -1 && to === 0) {
+            mover.tokens[lm.tokenIdx] = 0;
+            sfx.ludoOut();
+            if (el) el.classList.add('is-hop');
+            updateTokenPositions();
+            await wait(220);
+            if (el) el.classList.remove('is-hop');
+          } else if (from >= 0 && to > from) {
+            for (let s = from + 1; s <= to; s += 1) {
+              mover.tokens[lm.tokenIdx] = s;
+              if (el) el.classList.add('is-hop');
+              updateTokenPositions();
+              sfx.ludoHop();
+              await wait(135);
+              if (el) el.classList.remove('is-hop');
+              if (destroyed) return;
+            }
+          }
+          if (to === 56) {
+            sfx.ludoHome();
+          } else if (lm.captured && lm.captured.length > 0) {
+            const pos = cellCenterPct(TRACK[lm.captured[0].trackIdx][0], TRACK[lm.captured[0].trackIdx][1]);
+            playHammerHit(pos.x, pos.y);
+            await wait(300);
+            if (destroyed) return;
+            sfx.ludoHammer();
+            lm.captured.forEach((cap) => {
+              const vel = tokenEls.get(`${cap.color}-${cap.idx}`);
+              if (vel) vel.classList.add('is-smashed');
+            });
+            await wait(280);
+            if (destroyed) return;
+            lm.captured.forEach((cap) => {
+              const vel = tokenEls.get(`${cap.color}-${cap.idx}`);
+              if (vel) vel.classList.remove('is-smashed');
+            });
+          } else if (to >= 0 && to <= 50 && SAFE_TRACK.has(getTrackIndex(lm.color, to))) {
+            sfx.ludoSafe();
+          }
+        }
+      }
+
+      if (destroyed) return;
+      turnIdx = st.turnIdx;
+      diceVal = st.diceVal;
+      consecutiveSixes = st.consecutiveSixes;
+      finishedOrder = (st.finishedOrder || []).slice();
+      players.forEach((p) => { p.tokens = (st.tokens[p.color] || [-1,-1,-1,-1]).slice(); });
+      phase = room.status === 'finished' ? 'over' : st.phase;
+      onlineAnimating = false;
+
+      renderDiceFace(diceBtn, diceVal);
+      updateOnlineHud(lm?.text);
+      updateTokenPositions(phase === 'pick' && currentPlayer()?.color === myOnlineColor() ? getLegalMoves(currentPlayer(), diceVal) : []);
+
+      if (room.status === 'finished') {
+        sfx.ludoWin();
+        const winP = players.find((p) => p.color === st.winnerColor) || players[0];
+        await wait(650);
+        if (!destroyed) showVictory(winP);
+      }
+    }
+
+    function cloneTokensMap() {
+      const out = { red: [-1,-1,-1,-1], green: [-1,-1,-1,-1], yellow: [-1,-1,-1,-1], blue: [-1,-1,-1,-1] };
+      players.forEach((p) => { out[p.color] = p.tokens.slice(); });
+      return out;
+    }
+
+    function nextActiveTurnIdx(fromIdx) {
+      let next = fromIdx;
+      let tries = 0;
+      do {
+        next = (next + 1) % players.length;
+        tries += 1;
+      } while (finishedOrder.includes(players[next].color) && tries <= players.length);
+      return next;
+    }
+
+    async function handleOnlineRoll() {
+      if (!onlineRoom || phase !== 'roll' || onlineAnimating || destroyed) return;
+      const cur = currentPlayer();
+      if (cur.color !== myOnlineColor()) return;
+
+      onlineAnimating = true;
+      diceBtn.disabled = true;
+      diceBtn.classList.remove('is-ready');
+      diceBtn.classList.add('is-rolling');
+      sfx.ludoDiceRoll();
+      updateOnlineHud('Rolling...');
+
+      for (let i = 0; i < 6; i += 1) {
+        renderDiceFace(diceBtn, 1 + Math.floor(Math.random() * 6));
+        await wait(65);
+        if (destroyed) return;
+      }
+
+      const roll = 1 + Math.floor(Math.random() * 6);
+      diceVal = roll;
+      diceBtn.classList.remove('is-rolling');
+      renderDiceFace(diceBtn, roll);
+      if (roll === 6) sfx.ludoSix();
+
+      const nextSeq = (onlineRoom.state?.lastMove?.seq || 0) + 1;
+      let nextSixes = roll === 6 ? consecutiveSixes + 1 : 0;
+      let nextTurn = turnIdx;
+      let nextPhase = 'pick';
+      let kind = 'roll';
+      let text = `${cur.name} rolled ${roll}`;
+
+      if (roll === 6 && nextSixes >= 3) {
+        nextSixes = 0;
+        nextTurn = nextActiveTurnIdx(turnIdx);
+        nextPhase = 'roll';
+        kind = 'forfeit';
+        text = `${cur.name} rolled three 6s — turn skipped!`;
+      } else {
+        const legal = getLegalMoves(cur, roll);
+        if (legal.length === 0) {
+          nextPhase = 'roll';
+          kind = 'pass';
+          if (roll === 6) {
+            text = `${cur.name} rolled 6 (no move) — rolls again`;
+          } else {
+            nextTurn = nextActiveTurnIdx(turnIdx);
+            text = `${cur.name} rolled ${roll} — no moves`;
+          }
+        } else if (legal.length === 1) {
+          consecutiveSixes = nextSixes;
+          phase = 'pick';
+          lastSeenSeq = nextSeq;
+          onlineAnimating = false;
+          await executeOnlineMove(cur, legal[0], roll, nextSeq);
+          return;
+        } else {
+          text = `${cur.name} rolled ${roll} — pick a token`;
+        }
+      }
+
+      const nextState = {
+        turnIdx: nextTurn,
+        diceVal: roll,
+        phase: nextPhase,
+        consecutiveSixes: nextSixes,
+        tokens: cloneTokensMap(),
+        finishedOrder: finishedOrder.slice(),
+        winnerColor: null,
+        lastMove: { seq: nextSeq, kind, color: cur.color, diceVal: roll, text },
+      };
+
+      lastSeenSeq = nextSeq;
+      turnIdx = nextTurn;
+      consecutiveSixes = nextSixes;
+      phase = nextPhase;
+      onlineAnimating = false;
+      updateOnlineHud(text);
+      updateTokenPositions(phase === 'pick' && currentPlayer()?.color === myOnlineColor() ? getLegalMoves(currentPlayer(), roll) : []);
+
+      try {
+        await window.RealtimeFirebase.updateLudoRoomState(onlineCode, nextState);
+      } catch (err) {
+        toast(err.message || 'Sync error', 'error');
+      }
+    }
+
+    async function executeOnlineMove(player, idx, roll, baseSeq = null) {
+      if (!onlineRoom || destroyed) return;
+      onlineAnimating = true;
+      phase = 'moving';
+      updateTokenPositions();
+
+      const el = tokenEls.get(`${player.color}-${idx}`);
+      const fromStep = player.tokens[idx];
+      let bonusTurn = roll === 6;
+
+      if (fromStep === -1) {
+        player.tokens[idx] = 0;
+        sfx.ludoOut();
+        if (el) el.classList.add('is-hop');
+        updateTokenPositions();
+        await wait(220);
+        if (el) el.classList.remove('is-hop');
+      } else {
+        for (let s = 1; s <= roll; s += 1) {
+          player.tokens[idx] = fromStep + s;
+          if (el) el.classList.add('is-hop');
+          updateTokenPositions();
+          sfx.ludoHop();
+          await wait(140);
+          if (el) el.classList.remove('is-hop');
+          if (destroyed) return;
+          await wait(30);
+        }
+      }
+      if (destroyed) return;
+
+      const toStep = player.tokens[idx];
+      const captured = [];
+      let text = `${player.name} moved ${roll}`;
+
+      if (toStep === 56) {
+        bonusTurn = true;
+        stats.homes += 1;
+        sfx.ludoHome();
+        text = `${player.name} brought a token HOME!`;
+      } else if (toStep >= 0 && toStep <= 50) {
+        const globalIdx = getTrackIndex(player.color, toStep);
+        if (SAFE_TRACK.has(globalIdx)) {
+          sfx.ludoSafe();
+        } else {
+          players.forEach((op) => {
+            if (op.color === player.color) return;
+            op.tokens.forEach((os, oIdx) => {
+              if (os >= 0 && os <= 50 && getTrackIndex(op.color, os) === globalIdx) {
+                captured.push({ color: op.color, idx: oIdx, trackIdx: globalIdx });
+              }
+            });
+          });
+          if (captured.length > 0) {
+            bonusTurn = true;
+            stats.captures += captured.length;
+            text = `${player.name} smashed a token!`;
+            const pos = cellCenterPct(TRACK[globalIdx][0], TRACK[globalIdx][1]);
+            playHammerHit(pos.x, pos.y);
+            await wait(310);
+            if (destroyed) return;
+            sfx.ludoHammer();
+            captured.forEach((cap) => {
+              const vel = tokenEls.get(`${cap.color}-${cap.idx}`);
+              if (vel) vel.classList.add('is-smashed');
+            });
+            await wait(290);
+            if (destroyed) return;
+            captured.forEach((cap) => {
+              const victimP = players.find((p) => p.color === cap.color);
+              if (victimP) victimP.tokens[cap.idx] = -1;
+              const vel = tokenEls.get(`${cap.color}-${cap.idx}`);
+              if (vel) vel.classList.remove('is-smashed');
+            });
+            updateTokenPositions();
+          }
+        }
+      }
+
+      let nextStatus = 'playing';
+      let winnerColor = null;
+      if (player.tokens.every((s) => s === 56) && !finishedOrder.includes(player.color)) {
+        finishedOrder.push(player.color);
+        if (finishedOrder.length === 1) {
+          nextStatus = 'finished';
+          winnerColor = player.color;
+          text = `${player.name} won the match!`;
+        }
+      }
+
+      const nextTurn = nextStatus === 'finished' ? turnIdx : (bonusTurn ? turnIdx : nextActiveTurnIdx(turnIdx));
+      const nextSixes = bonusTurn && roll === 6 ? consecutiveSixes : 0;
+      const seq = (baseSeq ?? (onlineRoom.state?.lastMove?.seq || 0)) + 1;
+
+      const nextState = {
+        turnIdx: nextTurn,
+        diceVal: roll,
+        phase: 'roll',
+        consecutiveSixes: nextSixes,
+        tokens: cloneTokensMap(),
+        finishedOrder: finishedOrder.slice(),
+        winnerColor,
+        lastMove: { seq, kind: 'move', color: player.color, diceVal: roll, tokenIdx: idx, fromStep, toStep, captured, text },
+      };
+
+      lastSeenSeq = seq;
+      turnIdx = nextTurn;
+      consecutiveSixes = nextSixes;
+      phase = nextStatus === 'finished' ? 'over' : 'roll';
+      onlineAnimating = false;
+      updateOnlineHud(text);
+      updateTokenPositions();
+
+      try {
+        await window.RealtimeFirebase.updateLudoRoomState(onlineCode, nextState, nextStatus);
+      } catch (err) {
+        toast(err.message || 'Sync error', 'error');
+      }
+
+      if (nextStatus === 'finished') {
+        sfx.ludoWin();
+        await wait(650);
+        if (!destroyed) showVictory(player);
+      }
     }
 
     function buildBoardCellsHtml() {
@@ -2967,95 +3692,7 @@
       stats = { captures: 0, homes: 0, turns: 0 };
       tokenEls.clear();
 
-      container.innerHTML = `
-        <div class="ludo-shell">
-          <div class="ludo-head">
-            <h3>Ludo King <span class="ludo-mode-pill">${mode === 'bot' ? 'Vs AI' : 'Pass & Play'}</span></h3>
-          </div>
-          <div class="ludo-players-bar" id="ludoPlayersBar">
-            ${['red','green','yellow','blue'].map((c) => {
-              const p = players.find((pl) => pl.color === c);
-              return `
-                <div class="ludo-p-badge${p ? '' : ' is-off'}" data-color="${c}" style="--pc:${COLOR_CFG[c].hex}">
-                  <span class="ludo-p-dot"></span>
-                  <span class="ludo-p-name">${p ? escapeHtml(p.name) : COLOR_CFG[c].name}</span>
-                  <span class="ludo-p-home" data-home="${c}">${p ? '0/4' : ''}</span>
-                </div>`;
-            }).join('')}
-          </div>
-          <div class="ludo-board-wrap" id="ludoBoardWrap">
-            <div class="ludo-grid">${buildBoardCellsHtml()}</div>
-            <div class="ludo-yard y-green"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
-            <div class="ludo-yard y-yellow"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
-            <div class="ludo-yard y-red"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
-            <div class="ludo-yard y-blue"><div class="ludo-yard-inner"><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span><span class="ludo-yard-slot"></span></div></div>
-            <div class="ludo-center" aria-hidden="true">
-              <svg viewBox="0 0 100 100">
-                <polygon points="0,0 50,50 0,100" fill="#2e9e44"/>
-                <polygon points="0,0 100,0 50,50" fill="#eab308"/>
-                <polygon points="100,0 100,100 50,50" fill="#1e88e5"/>
-                <polygon points="0,100 100,100 50,50" fill="#e53935"/>
-                <circle cx="50" cy="50" r="10" fill="#fcfaf4" stroke="#1f2937" stroke-width="2"/>
-                <text x="50" y="54" text-anchor="middle" font-size="10" font-weight="800" fill="#1f2937">★</text>
-              </svg>
-            </div>
-            <div class="ludo-tokens-layer" id="ludoTokensLayer"></div>
-            <div class="ludo-fx-layer" id="ludoFxLayer"></div>
-          </div>
-          <div class="ludo-dock">
-            <div class="ludo-status-col">
-              <div class="ludo-turn-title">
-                <span id="ludoTurnTitle">Your turn</span>
-                <span class="ludo-six-pips" id="ludoSixPips" title="Consecutive 6s (3 forfeits turn)">
-                  <span class="ludo-six-pip"></span><span class="ludo-six-pip"></span><span class="ludo-six-pip"></span>
-                </span>
-              </div>
-              <div class="ludo-turn-sub" id="ludoTurnSub">Tap the dice to roll</div>
-            </div>
-            <button type="button" class="ludo-dice-btn" id="ludoDiceBtn"></button>
-            <div class="ludo-dock-actions">
-              <button type="button" class="ghost-btn" id="ludoNewBtn">Setup</button>
-              <button type="button" class="ghost-btn" id="ludoRestartBtn">Restart</button>
-            </div>
-          </div>
-        </div>`;
-
-      boardWrap = container.querySelector('#ludoBoardWrap');
-      tokensLayer = container.querySelector('#ludoTokensLayer');
-      fxLayer = container.querySelector('#ludoFxLayer');
-      diceBtn = container.querySelector('#ludoDiceBtn');
-      turnTitleEl = container.querySelector('#ludoTurnTitle');
-      turnSubEl = container.querySelector('#ludoTurnSub');
-      sixPipsEl = container.querySelector('#ludoSixPips');
-
-      // Create all token buttons
-      players.forEach((p) => {
-        p.tokens.forEach((_s, idx) => {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = `ludo-token t-${p.color}`;
-          btn.setAttribute('aria-label', `${p.name} token ${idx + 1}`);
-          btn.innerHTML = '<span class="ludo-token-disc"></span>';
-          btn.addEventListener('click', () => onTokenClick(p.color, idx));
-          tokensLayer.appendChild(btn);
-          tokenEls.set(`${p.color}-${idx}`, btn);
-        });
-      });
-
-      diceBtn.addEventListener('click', () => {
-        if (phase === 'roll' && !currentPlayer().isBot) {
-          void handleRoll();
-        }
-      });
-      container.querySelector('#ludoRestartBtn').addEventListener('click', () => {
-        sfx.tap();
-        startMatch();
-      });
-      container.querySelector('#ludoNewBtn').addEventListener('click', () => {
-        sfx.tap();
-        renderSetup();
-      });
-
+      buildBoardDom(mode === 'bot' ? 'Vs AI' : 'Pass & Play', false);
       renderDiceFace(diceBtn, 6);
       updateTokenPositions();
       beginTurn();
@@ -3124,7 +3761,10 @@
           el.style.top = `${base.y + oy}%`;
           el.style.transform = `translate(-50%, -50%) scale(${scale})`;
           el.classList.toggle('is-home', step === 56);
-          const isMovable = phase === 'pick' && p.color === cur.color && !cur.isBot && movableIndices.includes(idx);
+          const myActiveTurn = mode === 'online'
+            ? (p.color === myOnlineColor() && p.color === cur.color)
+            : (p.color === cur.color && !cur.isBot);
+          const isMovable = phase === 'pick' && myActiveTurn && movableIndices.includes(idx);
           el.classList.toggle('is-movable', isMovable);
         });
       });
@@ -3265,6 +3905,13 @@
     function onTokenClick(color, idx) {
       if (phase !== 'pick' || destroyed) return;
       const cur = currentPlayer();
+      if (mode === 'online') {
+        if (onlineAnimating || cur.color !== myOnlineColor() || cur.color !== color) return;
+        const legal = getLegalMoves(cur, diceVal);
+        if (!legal.includes(idx)) return;
+        void executeOnlineMove(cur, idx, diceVal);
+        return;
+      }
       if (cur.color !== color || cur.isBot) return;
       const legal = getLegalMoves(cur, diceVal);
       if (!legal.includes(idx)) return;
@@ -3379,7 +4026,7 @@
     }
 
     function showVictory(winner) {
-      const p1 = players[0];
+      const p1 = mode === 'online' ? (players.find((p) => p.uid === state.uid) || players[0]) : players[0];
       const p1Won = winner.color === p1.color;
       const p1Homes = p1.tokens.filter((s) => s === 56).length;
       const rawScore = Math.min(500, Math.max(0, (p1Won ? 250 : 60) + p1Homes * 40 + stats.captures * 35));
@@ -3397,6 +4044,7 @@
         </div>`;
 
       container.querySelector('#ludoSaveScore').addEventListener('click', () => {
+        stopRoomSub();
         void finishGame('ludo_king', rawScore, `${rawScore} pts`, session, winner.name + ' won');
       });
       container.querySelector('#ludoReplay').addEventListener('click', () => {
@@ -3405,9 +4053,18 @@
       });
     }
 
-    renderSetup();
+    if (state.pendingLudoCode) {
+      const codeToJoin = state.pendingLudoCode;
+      state.pendingLudoCode = null;
+      try { sessionStorage.removeItem('rta_pending_ludo'); } catch { /* ignore */ }
+      void joinOnlineByCode(codeToJoin);
+    } else {
+      renderSetup();
+    }
+
     return () => {
       destroyed = true;
+      stopRoomSub();
       timers.forEach(clearTimeout);
     };
   }
@@ -3442,7 +4099,7 @@
     chroma_spot:     { label: 'Chroma Spot',       cat: 'mind',      duration: '30s',      blurb: 'Spot the single subtly shifted shade across endless color palettes.', isNew: true },
     word_dash:       { label: 'Word Dash',         cat: 'mind',      duration: '45s',      blurb: 'Unscramble 88 fresh themed words via tap or keyboard before time ends.', isNew: true },
     vector_snake:    { label: 'Vector Snake',      cat: 'arcade',    duration: 'Endless',  blurb: 'Classic crisp arcade Snake with golden bonus orbs & swipe controls.', isNew: true },
-    ludo_king:       { label: 'Ludo King',         cat: 'arcade',    duration: 'Offline',  blurb: 'Classic Ludo King vs Bots or Pass & Play with hammer-hit captures & dice audio.', isNew: true },
+    ludo_king:       { label: 'Ludo King',         cat: 'arcade',    duration: 'Online / Local', blurb: 'Real-time online rooms via invite link, Vs Bot, or Pass & Play with hammer-hit captures.', isNew: true },
   };
 
   async function ensureGamesLoaded() {
@@ -3888,11 +4545,30 @@
   async function boot() {
     syncSoundUI();
 
+    // Capture ?ludo=XXXXXX invite links across sign-in reloads
+    try {
+      const params = new URLSearchParams(location.search);
+      const fromUrl = (params.get('ludo') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+      if (fromUrl.length === 6) {
+        state.pendingLudoCode = fromUrl;
+        sessionStorage.setItem('rta_pending_ludo', fromUrl);
+        params.delete('ludo');
+        const nextQuery = params.toString();
+        history.replaceState(null, '', `${location.pathname}${nextQuery ? `?${nextQuery}` : ''}${location.hash}`);
+      } else {
+        const saved = (sessionStorage.getItem('rta_pending_ludo') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+        if (saved.length === 6) state.pendingLudoCode = saved;
+      }
+    } catch { /* ignore */ }
+
     if (window.RealtimeFirebase) {
       state.firebaseMode = true;
       $('#firebaseAuthWrap').hidden = false;
       $('#legacyAuthWrap').hidden = true;
-      $('#authHint').textContent = 'Your Google session stays signed in on this device via persistent local storage.';
+      $('#authHint').textContent = state.pendingLudoCode
+        ? `Invited to Ludo King room ${state.pendingLudoCode} — sign in with Google to join instantly.`
+        : 'Your Google session stays signed in on this device via persistent local storage.';
+      if (state.pendingLudoCode) state.activeTab = 'play';
 
       wireAuthForms();
       wireTabs();
@@ -3922,6 +4598,9 @@
           showApp();
         } else if (state.activeTab === 'leaderboard') {
           void updateRankBanner($('#lbScope').value || 'global', $('#lbPeriod').value);
+        }
+        if (fbUser && state.pendingLudoCode && $('#gameModal').hidden) {
+          openGameModal('ludo_king');
         }
       });
       return;

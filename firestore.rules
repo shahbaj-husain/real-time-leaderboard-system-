@@ -228,6 +228,32 @@ service cloud.firestore {
       }
     }
 
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function isValidLudoRoom(data, roomCode) {
+      return data.keys().hasAll(['code', 'hostUid', 'maxPlayers', 'status', 'playerOrder', 'players', 'playerUids', 'state', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'hostUid', 'maxPlayers', 'status', 'playerOrder', 'players', 'playerUids', 'state', 'createdAt', 'updatedAt'])
+        && data.code is string
+        && data.code == roomCode
+        && data.hostUid is string
+        && isValidId(data.hostUid)
+        && data.maxPlayers in [2, 3, 4]
+        && data.status in ['waiting', 'playing', 'finished']
+        && data.playerOrder is list
+        && data.playerOrder.size() >= 1
+        && data.playerOrder.size() <= 4
+        && data.players is list
+        && data.players.size() >= 1
+        && data.players.size() <= 4
+        && data.playerUids is list
+        && data.playerUids.size() == data.players.size()
+        && data.state is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /reports/{reportId} {
       allow get: if isValidId(reportId) && resource.data.scope == 'global';
       allow list: if resource.data.scope == 'global';
@@ -236,6 +262,40 @@ service cloud.firestore {
         && isValidReport(incoming(), reportId)
         && incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    match /ludo_rooms/{roomCode} {
+      allow get: if isValidRoomCode(roomCode) && isSignedIn();
+      allow list: if false;
+      allow create: if isValidRoomCode(roomCode)
+        && isEmailVerified()
+        && isValidLudoRoom(incoming(), roomCode)
+        && incoming().hostUid == request.auth.uid
+        && incoming().status == 'waiting'
+        && incoming().playerUids.size() == 1
+        && incoming().playerUids[0] == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidRoomCode(roomCode)
+        && isEmailVerified()
+        && isValidLudoRoom(incoming(), roomCode)
+        && incoming().code == existing().code
+        && incoming().hostUid == existing().hostUid
+        && incoming().maxPlayers == existing().maxPlayers
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().playerUids.size() <= existing().maxPlayers
+        && (
+          request.auth.uid in existing().playerUids
+          || (
+            existing().status == 'waiting'
+            && existing().playerUids.size() < existing().maxPlayers
+            && request.auth.uid in incoming().playerUids
+            && incoming().playerUids.hasAll(existing().playerUids)
+            && incoming().playerUids.size() == existing().playerUids.size() + 1
+          )
+        );
+      allow delete: if false;
     }
   }
 }

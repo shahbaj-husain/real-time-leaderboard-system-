@@ -31,6 +31,7 @@ import {
   getDocs,
   onSnapshot,
   writeBatch,
+  runTransaction,
   serverTimestamp,
   Timestamp,
   Unsubscribe,
@@ -1084,6 +1085,266 @@ export async function generateReport(period: TimePeriod = 'daily') {
   };
 }
 
+// ---------- Real-time Online Ludo Rooms ----------
+
+export type LudoColor = 'red' | 'green' | 'yellow' | 'blue';
+
+export interface LudoRoomPlayer {
+  uid: string;
+  name: string;
+  color: LudoColor;
+}
+
+export interface LudoLastMove {
+  seq: number;
+  kind: 'start' | 'roll' | 'move' | 'forfeit' | 'pass';
+  color: LudoColor;
+  diceVal: number;
+  tokenIdx?: number;
+  fromStep?: number;
+  toStep?: number;
+  captured?: Array<{ color: LudoColor; idx: number; trackIdx: number }>;
+  text: string;
+}
+
+export interface LudoGameState {
+  turnIdx: number;
+  diceVal: number;
+  phase: 'roll' | 'pick';
+  consecutiveSixes: number;
+  tokens: Record<LudoColor, number[]>;
+  finishedOrder: LudoColor[];
+  winnerColor: LudoColor | null;
+  lastMove: LudoLastMove | null;
+}
+
+export interface LudoRoom {
+  code: string;
+  hostUid: string;
+  maxPlayers: number;
+  status: 'waiting' | 'playing' | 'finished';
+  playerOrder: LudoColor[];
+  players: LudoRoomPlayer[];
+  playerUids: string[];
+  state: LudoGameState;
+}
+
+const LUDO_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateRoomCode(): string {
+  let code = '';
+  for (let i = 0; i < 6; i += 1) {
+    code += LUDO_CODE_CHARS[Math.floor(Math.random() * LUDO_CODE_CHARS.length)];
+  }
+  return code;
+}
+
+function normalizeRoomCode(raw: string): string {
+  return String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+}
+
+function seatColorsForMax(maxPlayers: number): LudoColor[] {
+  if (maxPlayers === 2) return ['red', 'yellow'];
+  if (maxPlayers === 3) return ['red', 'green', 'yellow'];
+  return ['red', 'green', 'yellow', 'blue'];
+}
+
+function emptyLudoState(): LudoGameState {
+  return {
+    turnIdx: 0,
+    diceVal: 6,
+    phase: 'roll',
+    consecutiveSixes: 0,
+    tokens: {
+      red: [-1, -1, -1, -1],
+      green: [-1, -1, -1, -1],
+      yellow: [-1, -1, -1, -1],
+      blue: [-1, -1, -1, -1],
+    },
+    finishedOrder: [],
+    winnerColor: null,
+    lastMove: null,
+  };
+}
+
+function wrapLudoError(err: unknown, fallback: string): Error {
+  if (isPermissionDeniedError(err)) {
+    return new Error('Online rooms need the updated firestore.rules published in Firebase Console (ludo_rooms rule).');
+  }
+  if (err instanceof Error && err.message) return err;
+  return new Error(fallback);
+}
+
+export async function createLudoRoom(maxPlayers = 4): Promise<LudoRoom> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Sign in with Google to create an online room.');
+  if (![2, 3, 4].includes(maxPlayers)) throw new Error('Max players must be 2, 3, or 4.');
+
+  const profile = await ensureUserProfile(user);
+  const colors = seatColorsForMax(maxPlayers);
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const code = generateRoomCode();
+    const ref = doc(db, 'ludo_rooms', code);
+    try {
+      const existing = await getDoc(ref);
+      if (existing.exists()) continue;
+
+      const room: LudoRoom = {
+        code,
+        hostUid: profile.uid,
+        maxPlayers,
+        status: 'waiting',
+        playerOrder: [colors[0]],
+        players: [{ uid: profile.uid, name: profile.username, color: colors[0] }],
+        playerUids: [profile.uid],
+        state: emptyLudoState(),
+      };
+      await setDoc(ref, {
+        ...room,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return room;
+    } catch (err) {
+      throw wrapLudoError(err, 'Could not create Ludo room.');
+    }
+  }
+  throw new Error('Could not allocate a unique room code. Please try again.');
+}
+
+export async function joinLudoRoom(rawCode: string): Promise<LudoRoom> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Sign in with Google to join an online room.');
+  const code = normalizeRoomCode(rawCode);
+  if (code.length !== 6) throw new Error('Enter a valid 6-character room code.');
+
+  const profile = await ensureUserProfile(user);
+  const ref = doc(db, 'ludo_rooms', code);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) throw new Error(`Room "${code}" was not found.`);
+
+      const data = snap.data() as LudoRoom;
+      if (data.playerUids.includes(profile.uid)) {
+        return data;
+      }
+      if (data.status !== 'waiting') {
+        throw new Error('This match has already started.');
+      }
+      if (data.players.length >= data.maxPlayers) {
+        throw new Error('This room is already full.');
+      }
+
+      const seats = seatColorsForMax(data.maxPlayers);
+      const taken = new Set(data.players.map((p) => p.color));
+      const nextColor = seats.find((c) => !taken.has(c));
+      if (!nextColor) throw new Error('No open seat available.');
+
+      const nextPlayers: LudoRoomPlayer[] = [
+        ...data.players,
+        { uid: profile.uid, name: profile.username, color: nextColor },
+      ];
+      const nextOrder = nextPlayers.map((p) => p.color);
+      const nextUids = nextPlayers.map((p) => p.uid);
+
+      tx.update(ref, {
+        players: nextPlayers,
+        playerOrder: nextOrder,
+        playerUids: nextUids,
+        updatedAt: serverTimestamp(),
+      });
+
+      return {
+        ...data,
+        players: nextPlayers,
+        playerOrder: nextOrder,
+        playerUids: nextUids,
+      };
+    });
+  } catch (err) {
+    throw wrapLudoError(err, 'Could not join room.');
+  }
+}
+
+export async function startLudoRoom(code: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Sign in with Google first.');
+  const cleanCode = normalizeRoomCode(code);
+  const ref = doc(db, 'ludo_rooms', cleanCode);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) throw new Error('Room not found.');
+      const data = snap.data() as LudoRoom;
+      if (data.hostUid !== user.uid) throw new Error('Only the host can start the match.');
+      if (data.players.length < 2) throw new Error('At least 2 players are needed to start.');
+      if (data.status !== 'waiting') return;
+
+      const nextState: LudoGameState = {
+        ...emptyLudoState(),
+        lastMove: {
+          seq: 1,
+          kind: 'start',
+          color: data.playerOrder[0],
+          diceVal: 6,
+          text: `${data.players[0].name} rolls first!`,
+        },
+      };
+      tx.update(ref, {
+        status: 'playing',
+        state: nextState,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (err) {
+    throw wrapLudoError(err, 'Could not start match.');
+  }
+}
+
+export async function updateLudoRoomState(
+  code: string,
+  nextState: LudoGameState,
+  nextStatus?: 'waiting' | 'playing' | 'finished'
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Sign in with Google first.');
+  const cleanCode = normalizeRoomCode(code);
+  const ref = doc(db, 'ludo_rooms', cleanCode);
+  const payload: Record<string, unknown> = {
+    state: nextState,
+    updatedAt: serverTimestamp(),
+  };
+  if (nextStatus) payload.status = nextStatus;
+
+  try {
+    await updateDoc(ref, payload);
+  } catch (err) {
+    throw wrapLudoError(err, 'Could not sync move.');
+  }
+}
+
+export function subscribeLudoRoom(
+  code: string,
+  onUpdate: (room: LudoRoom | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const cleanCode = normalizeRoomCode(code);
+  const ref = doc(db, 'ludo_rooms', cleanCode);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      onUpdate(snap.exists() ? (snap.data() as LudoRoom) : null);
+    },
+    (error) => {
+      if (onError) onError(wrapLudoError(error, 'Lost connection to Ludo room.'));
+    }
+  );
+}
+
 export function getFirebaseProjectInfo() {
   return {
     projectId: firebaseConfig.projectId,
@@ -1107,6 +1368,11 @@ declare global {
       getHistory: typeof getHistory;
       getReportsHistory: typeof getReportsHistory;
       generateReport: typeof generateReport;
+      createLudoRoom: typeof createLudoRoom;
+      joinLudoRoom: typeof joinLudoRoom;
+      startLudoRoom: typeof startLudoRoom;
+      updateLudoRoomState: typeof updateLudoRoomState;
+      subscribeLudoRoom: typeof subscribeLudoRoom;
       getFirebaseProjectInfo: typeof getFirebaseProjectInfo;
     };
   }
@@ -1126,5 +1392,10 @@ window.RealtimeFirebase = {
   getHistory,
   getReportsHistory,
   generateReport,
+  createLudoRoom,
+  joinLudoRoom,
+  startLudoRoom,
+  updateLudoRoomState,
+  subscribeLudoRoom,
   getFirebaseProjectInfo,
 };
